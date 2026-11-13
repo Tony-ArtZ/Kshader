@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Service
+ServiceTypes=Krita/PythonPlugin
+X-KDE-Library=kshader
+X-Python-2-Compatible=false
+Name=KShader
+Comment=Interactive 2.5D/3D Shading Assist with guide strokes and editable normal maps

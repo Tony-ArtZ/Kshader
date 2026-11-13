@@ -1,0 +1,108 @@
+name: Build and Release KShader
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-native:
+    name: Build Native (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact_name: libkshader.so
+          - os: windows-latest
+            artifact_name: kshader.dll
+          - os: macos-latest
+            artifact_name: libkshader.dylib
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Compile native library
+        run: python native/build.py
+
+      - name: Upload compiled binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.os }}
+          path: bin/${{ matrix.artifact_name }}
+          if-no-files-found: error
+
+  package-and-release:
+    name: Package and Release Plugin
+    needs: build-native
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Download all native binaries
+        uses: actions/download-artifact@v4
+        with:
+          path: bin-artifacts
+
+      - name: Consolidate binaries into bin/
+        run: |
+          mkdir -p bin
+          find bin-artifacts -type f \( -name "*.so" -o -name "*.dll" -o -name "*.dylib" \) -exec cp {} bin/ \;
+          ls -la bin/
+
+      - name: Run verification test suite
+        run: python tests/verify_kshader.py
+
+      - name: Package KShader.zip
+        run: python package_plugin.py
+
+      - name: Determine Release Tag
+        id: vars
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            echo "tag=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+            echo "prerelease=false" >> $GITHUB_OUTPUT
+          else
+            echo "tag=latest" >> $GITHUB_OUTPUT
+            echo "prerelease=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Create or Update GitHub Release
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ steps.vars.outputs.tag }}
+          name: KShader ${{ steps.vars.outputs.tag }}
+          draft: false
+          prerelease: ${{ steps.vars.outputs.prerelease == 'true' }}
+          files: KShader.zip
+          generate_release_notes: true
+          body: |
+            ### KShader for Krita
+            Automated build for Krita 5.x+.
+
+            **Installation:**
+            1. Download `KShader.zip` from this release.
+            2. In Krita, go to **Tools → Scripts → Import Python Plugin from File…** and select `KShader.zip`.
+            3. Restart Krita and enable the docker via **Settings → Dockers → KShader**.
