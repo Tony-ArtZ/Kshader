@@ -82,7 +82,7 @@ def _build_native(src_c: Path, out_dir: Path) -> Path | None:
 
 EXCLUDE_PARTS = {
     "__pycache__", ".pytest_cache", ".DS_Store", ".git", ".github",
-    ".gitignore", "package_plugin.py", "tests",
+    ".gitignore", "package_plugin.py", "tests", "public",
 }
 # Files handled explicitly (placed at root of zip, not inside kshader/)
 DESKTOP_FILES = {"kshader.desktop"}
