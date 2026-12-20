@@ -15,15 +15,15 @@ from .krita_bridge import (
 @dataclass
 class RenderParams:
     # Stage A
-    line_thresh: float = 0.35
+    line_thresh: float = 0.17
     flat_thresh: float = 0.18
 
     # Stage B (Tier 1)
-    inflation_radius: float = 120.0
-    relief_depth: float = 1.0
+    inflation_radius: float = 69.0
+    relief_depth: float = 1.5
     curvature_profile: int = 0  # 0=Spherical Dome, 1=Smooth Bevel, 2=Sharp Chisel
     chisel_gamma: float = 0.75
-    edge_smoothing: float = 3.0
+    edge_smoothing: float = 7.0
 
     # Stage C (Tier 2)
     use_guides: bool = True
@@ -35,19 +35,19 @@ class RenderParams:
     flip_green_dx: bool = False  # False = OpenGL +Y Up, True = DirectX -Y Down
 
     # Stage E (Relighting - 3 Light Passes)
-    light_u: float = -0.45
-    light_v: float = -0.55
+    light_u: float = 0.64
+    light_v: float = -0.62
     main_light_color: tuple = (1.0, 0.933, 0.867)
-    main_light_intensity: float = 0.50
+    main_light_intensity: float = 0.38
     main_light_blend: str = "soft_light"
-    highlight_color: tuple = (1.0, 1.0, 1.0)
-    highlight_intensity: float = 0.75
-    shadow_color: tuple = (0.169, 0.137, 0.290)
-    shadow_opacity: float = 0.75
-    shading_mode: int = 0  # 0=Smooth, 1=Cel 2-Tone, 2=Cel 3-Tone
-    shadow_thresh: float = 0.48
-    softness: float = 0.18
-    highlight_thresh: float = 0.82
+    highlight_color: tuple = (1.0, 0.745, 0.435)
+    highlight_intensity: float = 0.51
+    shadow_color: tuple = (0.647, 0.114, 0.176)
+    shadow_opacity: float = 0.27
+    shading_mode: int = 1  # 0=Smooth, 1=Cel 2-Tone, 2=Cel 3-Tone
+    shadow_thresh: float = 0.45
+    softness: float = 0.32
+    highlight_thresh: float = 0.81
     terminator_wrap: float = 0.15
 
     # Backend

@@ -26,11 +26,11 @@ class LightSphereWidget(QtWidgets.QWidget):
         super().__init__(parent)
         self.setFixedSize(160, 160)
         self.setCursor(PointingHandCursor)
-        self._u = -0.45
-        self._v = -0.55
-        self._main_light_color = QtGui.QColor("#FFF0DD")
-        self._highlight_color = QtGui.QColor("#FFFFFF")
-        self._shadow_color = QtGui.QColor("#2B234A")
+        self._u = 0.64
+        self._v = -0.62
+        self._main_light_color = QtGui.QColor("#FFEEDD")
+        self._highlight_color = QtGui.QColor("#FFBE6F")
+        self._shadow_color = QtGui.QColor("#A51D2D")
         self._dragging = False
         self._sphere_cache = None
         self._cache_dirty = True
@@ -76,7 +76,7 @@ class LightSphereWidget(QtWidgets.QWidget):
             self.lightChanged.emit(self._u, self._v, self._dragging)
 
     def resetLight(self):
-        self.setLightUV(-0.45, -0.55, emit_signal=True)
+        self.setLightUV(0.64, -0.62, emit_signal=True)
         self.lightCommitted.emit(self._u, self._v)
 
     def setColors(

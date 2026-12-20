@@ -4,6 +4,12 @@
 
 ![KShader Demo](./public/Kshader-github.gif)
 
+### Examples
+
+| Example 1 | Example 2 | Example 3 |
+| :---: | :---: | :---: |
+| ![Example 1](./public/example-1.png) | ![Example 2](./public/example-2.png) | ![Example 3](./public/example-3.png) |
+
 ---
 
 ## About

@@ -35,20 +35,20 @@ GUIDE_PRESETS = [
 LIGHTING_PRESETS = [
     {
         "name": "Standard",
-        "description": "Everyday natural daytime lighting",
-        "light_u": -0.45,
-        "light_v": -0.55,
+        "description": "Warm everyday key light with crisp 2-tone cel shading",
+        "light_u": 0.64,
+        "light_v": -0.62,
         "main_light_color": "#FFEEDD",
-        "main_light_intensity": 0.45,
+        "main_light_intensity": 0.38,
         "main_light_blend": "soft_light",
-        "highlight_color": "#FFFDF7",
-        "highlight_intensity": 0.65,
-        "shadow_color": "#34334C",
-        "shadow_opacity": 0.70,
+        "highlight_color": "#FFBE6F",
+        "highlight_intensity": 0.51,
+        "shadow_color": "#A51D2D",
+        "shadow_opacity": 0.27,
         "shading_mode": 1,  # Cel (2-Tone)
-        "shadow_thresh": 0.50,
-        "softness": 0.10,
-        "highlight_thresh": 0.85,
+        "shadow_thresh": 0.45,
+        "softness": 0.32,
+        "highlight_thresh": 0.81,
         "terminator_wrap": 0.15,
     },
     {
@@ -396,11 +396,11 @@ class KShaderDocker(DockWidget):
         self.btn_main_light_color.colorChanged.connect(self._on_main_light_color_changed)
         self.btn_main_light_color.colorCommitted.connect(lambda _c: self._commit_settled_immediately())
 
-        self.btn_highlight_color = ColorButton("#FFFFFF", "Highlight")
+        self.btn_highlight_color = ColorButton("#FFBE6F", "Highlight")
         self.btn_highlight_color.colorChanged.connect(self._on_highlight_color_changed)
         self.btn_highlight_color.colorCommitted.connect(lambda _c: self._commit_settled_immediately())
 
-        self.btn_shadow_color = ColorButton("#2B234A", "Shadow")
+        self.btn_shadow_color = ColorButton("#A51D2D", "Shadow")
         self.btn_shadow_color.colorChanged.connect(self._on_shadow_color_changed)
         self.btn_shadow_color.colorCommitted.connect(lambda _c: self._commit_settled_immediately())
 
@@ -445,20 +445,21 @@ class KShaderDocker(DockWidget):
                 ),
                 live_proxy=True,
             )
-        self._make_slider_row(
-            light_vbox,
-            "Shadow Opacity",
-            0.0,
-            1.0,
-            self._params.shadow_opacity,
-            scale=100.0,
-            suffix="",
-            on_change=lambda v: (
-                setattr(self._params, "shadow_opacity", v),
-                self._mark_custom_preset(),
-            ),
-            live_proxy=True,
-        )
+        self._sh_opacity_lbl, self._sh_opacity_slider, self._sh_opacity_val = \
+            self._make_slider_row(
+                light_vbox,
+                "Shadow Opacity",
+                0.0,
+                1.0,
+                self._params.shadow_opacity,
+                scale=100.0,
+                suffix="",
+                on_change=lambda v: (
+                    setattr(self._params, "shadow_opacity", v),
+                    self._mark_custom_preset(),
+                ),
+                live_proxy=True,
+            )
         main_layout.addWidget(light_group)
 
         # 4. Shading Style Controls
@@ -471,14 +472,14 @@ class KShaderDocker(DockWidget):
         for idx, title in enumerate(("Smooth", "Cel (2-Tone)", "Cel (3-Tone)")):
             btn = QtWidgets.QPushButton(title)
             btn.setCheckable(True)
-            if idx == 0:
+            if idx == self._params.shading_mode:
                 btn.setChecked(True)
             self.btn_group_style.addButton(btn, idx)
             mode_row.addWidget(btn)
         self.btn_group_style.idClicked.connect(self._on_shading_style_changed)
         style_vbox.addLayout(mode_row)
 
-        self._make_slider_row(
+        _, self._sh_thresh_slider, _ = self._make_slider_row(
             style_vbox,
             "Shadow Threshold",
             0.0,
@@ -488,7 +489,7 @@ class KShaderDocker(DockWidget):
             on_change=lambda v: setattr(self._params, "shadow_thresh", v),
             live_proxy=True,
         )
-        self._make_slider_row(
+        _, self._softness_slider, _ = self._make_slider_row(
             style_vbox,
             "Softness / Feather",
             0.01,
@@ -498,7 +499,7 @@ class KShaderDocker(DockWidget):
             on_change=lambda v: setattr(self._params, "softness", v),
             live_proxy=True,
         )
-        self._make_slider_row(
+        _, self._hl_thresh_slider, _ = self._make_slider_row(
             style_vbox,
             "Highlight Thresh",
             0.0,
@@ -508,7 +509,7 @@ class KShaderDocker(DockWidget):
             on_change=lambda v: setattr(self._params, "highlight_thresh", v),
             live_proxy=True,
         )
-        self._make_slider_row(
+        _, self._wrap_slider, _ = self._make_slider_row(
             style_vbox,
             "Terminator Wrap",
             0.0,
@@ -853,15 +854,19 @@ class KShaderDocker(DockWidget):
         self._is_updating_ui = True
         try:
             self.btn_main_light_color.setColor(QtGui.QColor("#FFEEDD"), emit_signal=False)
-            self.btn_highlight_color.setColor(QtGui.QColor("#FFFFFF"), emit_signal=False)
-            self.btn_shadow_color.setColor(QtGui.QColor("#2B234A"), emit_signal=False)
+            self.btn_highlight_color.setColor(QtGui.QColor("#FFBE6F"), emit_signal=False)
+            self.btn_shadow_color.setColor(QtGui.QColor("#A51D2D"), emit_signal=False)
+            self._ml_intensity_slider.setValue(38)
+            self._hl_intensity_slider.setValue(51)
+            self._sh_opacity_slider.setValue(27)
         finally:
             self._is_updating_ui = False
         self._params.main_light_color = (1.0, 0.933, 0.867)
-        self._params.main_light_intensity = 0.50
-        self._params.highlight_color = (1.0, 1.0, 1.0)
-        self._params.highlight_intensity = 0.75
-        self._params.shadow_color = (0.169, 0.137, 0.290)
+        self._params.main_light_intensity = 0.38
+        self._params.highlight_color = (1.0, 0.745, 0.435)
+        self._params.highlight_intensity = 0.51
+        self._params.shadow_color = (0.647, 0.114, 0.176)
+        self._params.shadow_opacity = 0.27
         self._update_sphere_colors()
         self._commit_settled_immediately()
 
@@ -951,9 +956,14 @@ class KShaderDocker(DockWidget):
             self._params.light_v = preset["light_v"]
             self.lbl_angles.setText(self.sphere.azimuth_elevation_text())
 
-            # Update intensity sliders
+            # Update intensity & shading sliders
             self._ml_intensity_slider.setValue(int(round(preset["main_light_intensity"] * 100)))
             self._hl_intensity_slider.setValue(int(round(preset["highlight_intensity"] * 100)))
+            self._sh_opacity_slider.setValue(int(round(preset["shadow_opacity"] * 100)))
+            self._sh_thresh_slider.setValue(int(round(preset["shadow_thresh"] * 100)))
+            self._softness_slider.setValue(int(round(preset["softness"] * 100)))
+            self._hl_thresh_slider.setValue(int(round(preset["highlight_thresh"] * 100)))
+            self._wrap_slider.setValue(int(round(preset["terminator_wrap"] * 100)))
 
             # Update shading mode buttons
             for btn_id, btn in enumerate(self.btn_group_style.buttons()):
