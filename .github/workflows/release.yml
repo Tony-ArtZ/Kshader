@@ -74,35 +74,28 @@ jobs:
         run: python tests/verify_kshader.py
 
       - name: Package KShader.zip
-        run: python package_plugin.py
-
-      - name: Determine Release Tag
-        id: vars
         run: |
-          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            echo "tag=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
-            echo "prerelease=false" >> $GITHUB_OUTPUT
-          else
-            echo "tag=latest" >> $GITHUB_OUTPUT
-            echo "prerelease=false" >> $GITHUB_OUTPUT
-          fi
+          python package_plugin.py --prebuilt
+          unzip -t KShader.zip
 
-      - name: Create or Update GitHub Release
+      - name: Publish versioned release
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tag_name: ${{ steps.vars.outputs.tag }}
-          name: KShader ${{ steps.vars.outputs.tag }}
-          draft: false
-          prerelease: ${{ steps.vars.outputs.prerelease == 'true' }}
+          name: KShader ${{ github.ref_name }}
           files: KShader.zip
-          generate_release_notes: true
+          fail_on_unmatched_files: true
+          make_latest: true
           body: |
-            ### KShader for Krita
-            Automated build for Krita 5.x+.
+            KShader adds editable lighting to flat artwork in Krita.
 
-            **Installation:**
-            1. Download `KShader.zip` from this release.
-            2. In Krita, go to **Tools → Scripts → Import Python Plugin from File…** and select `KShader.zip`.
-            3. Restart Krita and enable the docker via **Settings → Dockers → KShader**.
+            - Choose Auto, Anime, Illustration or Realistic shading.
+            - Drag a directional or point light, try eight presets or save your own.
+            - Open **Layer strength** to adjust Shadow, Main light and Highlight independently.
+            - Refine overlaps, protect selected areas and keep hand-painted touch-ups.
+
+            **Installation**
+
+            1. Download **KShader.zip** below. It includes native libraries for Linux, Windows and macOS.
+            2. In Krita, choose **Tools → Scripts → Import Python Plugin from File…** and select the ZIP.
+            3. Enable KShader in the Python Plugin Manager, restart Krita and open **Settings → Dockers → KShader**.

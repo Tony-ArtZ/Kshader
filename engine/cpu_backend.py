@@ -1,9 +1,11 @@
 """ctypes wrapper around kshader_core.c (with automatic JIT build & pure-Python fallback)."""
 
+from array import array
 import ctypes
 import math
-import platform
 from pathlib import Path
+from . import fallback
+from . import lighting
 from ..native.build import build_native_library, get_binary_name
 
 
@@ -31,19 +33,11 @@ class CPUBackend:
             c_u8_p = ctypes.POINTER(ctypes.c_uint8)
             c_f32_p = ctypes.POINTER(ctypes.c_float)
 
-            lib.kshader_extract_edges.argtypes = [
-                c_u8_p,
-                c_u8_p,
-                c_u8_p,
-                ctypes.c_int,
-                ctypes.c_int,
-                ctypes.c_float,
-                ctypes.c_float,
-                ctypes.c_int,
-                c_u8_p,
-                c_u8_p,
+            lib.kshader_contour_edges.argtypes = [
+                c_u8_p, c_u8_p, ctypes.c_int, ctypes.c_int,
+                ctypes.c_float, ctypes.c_float, c_u8_p, c_u8_p,
             ]
-            lib.kshader_extract_edges.restype = None
+            lib.kshader_contour_edges.restype = None
 
             lib.kshader_edt_meijster.argtypes = [
                 c_u8_p,
@@ -54,33 +48,11 @@ class CPUBackend:
             ]
             lib.kshader_edt_meijster.restype = None
 
-            lib.kshader_height_to_normals.argtypes = [
-                c_f32_p,
-                c_u8_p,
-                c_u8_p,
-                ctypes.c_int,
-                ctypes.c_int,
-                ctypes.c_float,
-                ctypes.c_float,
-                ctypes.c_int,
-                ctypes.c_float,
-                ctypes.c_float,
-                ctypes.c_int,
-                c_f32_p,
+            lib.kshader_form_normals.argtypes = [
+                c_f32_p, c_u8_p, ctypes.c_int, ctypes.c_int, ctypes.c_float,
+                ctypes.c_float, ctypes.c_int, ctypes.c_float, ctypes.c_float, c_f32_p,
             ]
-            lib.kshader_height_to_normals.restype = None
-
-            lib.kshader_poisson_diffuse.argtypes = [
-                c_f32_p,
-                c_u8_p,
-                c_u8_p,
-                ctypes.c_int,
-                ctypes.c_int,
-                ctypes.c_float,
-                ctypes.c_int,
-                c_f32_p,
-            ]
-            lib.kshader_poisson_diffuse.restype = None
+            lib.kshader_form_normals.restype = None
 
             lib.kshader_encode_normal_bgra.argtypes = [
                 c_f32_p,
@@ -102,58 +74,35 @@ class CPUBackend:
             ]
             lib.kshader_decode_normal_bgra.restype = None
 
-            lib.kshader_adjust_normals.argtypes = [
-                c_f32_p,
-                c_u8_p,
-                ctypes.c_int,
-                ctypes.c_int,
-                ctypes.c_float,
-                ctypes.c_float,
-                c_f32_p,
-            ]
-            lib.kshader_adjust_normals.restype = None
-
-            lib.kshader_relight.argtypes = [
-                c_f32_p,   # normals
-                c_u8_p,    # omega_mask
-                ctypes.c_int,    # width
-                ctypes.c_int,    # height
-                ctypes.c_float,  # lx
-                ctypes.c_float,  # ly
-                ctypes.c_float,  # lz
-                ctypes.c_float,  # ml_r
-                ctypes.c_float,  # ml_g
-                ctypes.c_float,  # ml_b
-                ctypes.c_float,  # ml_intensity
-                ctypes.c_float,  # hl_r
-                ctypes.c_float,  # hl_g
-                ctypes.c_float,  # hl_b
-                ctypes.c_float,  # hl_intensity
-                ctypes.c_float,  # sr
-                ctypes.c_float,  # sg
-                ctypes.c_float,  # sb
-                ctypes.c_float,  # shadow_opacity
-                ctypes.c_int,    # shading_mode
-                ctypes.c_float,  # shadow_thresh
-                ctypes.c_float,  # softness
-                ctypes.c_float,  # high_thresh
-                ctypes.c_float,  # wrap
-                c_u8_p,   # out_shadow_bgra
-                c_u8_p,   # out_main_light_bgra
-                c_u8_p,   # out_high_bgra
-            ]
-            lib.kshader_relight.restype = None
-
-            lib.kshader_resize_bgra.argtypes = [
+            lib.kshader_resize_rows.argtypes = [
                 c_u8_p,
                 ctypes.c_int,
                 ctypes.c_int,
                 c_u8_p,
                 ctypes.c_int,
                 ctypes.c_int,
+                ctypes.c_int, ctypes.c_int,
             ]
-            lib.kshader_resize_bgra.restype = None
+            lib.kshader_resize_rows.restype = None
 
+            lib.kshader_blend_surface.argtypes = [
+                c_u8_p, ctypes.c_int, ctypes.c_int, ctypes.c_float, c_f32_p
+            ]
+            lib.kshader_blend_surface.restype = ctypes.c_int
+            lib.kshader_add_tones.argtypes = [
+                c_u8_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_float, c_f32_p
+            ]
+            lib.kshader_add_tones.restype = ctypes.c_int
+            lib.kshader_clip_passes.argtypes = [c_u8_p, ctypes.c_int, c_u8_p, c_u8_p, c_u8_p]
+            lib.kshader_clip_passes.restype = None
+            lib.kshader_depth_regions.argtypes = [
+                c_u8_p, c_u8_p, ctypes.c_int, ctypes.c_int, ctypes.c_float,
+                ctypes.c_float, ctypes.c_int, c_u8_p, c_u8_p, c_u8_p,
+            ]
+            lib.kshader_depth_regions.restype = ctypes.c_int
+            lib.kshader_layer_rank.argtypes = [c_u8_p, c_u8_p, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+            lib.kshader_layer_rank.restype = None
+            lighting.configure(lib)
             self._lib = lib
         except Exception:
             self._lib = None
@@ -179,14 +128,9 @@ class CPUBackend:
             return bytearray(src)
         dst = bytearray(dst_w * dst_h * 4)
         if self._lib is not None:
-            self._lib.kshader_resize_bgra(
-                self._u8_ptr(src),
-                src_w,
-                src_h,
-                self._u8_ptr(dst),
-                dst_w,
-                dst_h,
-            )
+            source, dest = self._u8_ptr(src), self._u8_ptr(dst)
+            lighting.bands(dst_w, dst_h, lambda a, b: self._lib.kshader_resize_rows(
+                source, src_w, src_h, dest, dst_w, dst_h, a, b))
             return dst
         # Pure-Python fallback
         sx_scale = (src_w - 1) / max(1, dst_w - 1)
@@ -204,27 +148,22 @@ class CPUBackend:
         self,
         line_bgra: bytearray,
         flat_bgra: bytearray,
-        guide_bgra: bytearray,
         width: int,
         height: int,
         line_thresh: float,
         flat_thresh: float,
-        use_guides: bool,
     ):
         n = width * height
         omega = bytearray(n)
         edges = bytearray(n)
         if self._lib is not None:
-            g_ptr = self._u8_ptr(guide_bgra) if guide_bgra is not None else None
-            self._lib.kshader_extract_edges(
+            self._lib.kshader_contour_edges(
                 self._u8_ptr(line_bgra),
                 self._u8_ptr(flat_bgra),
-                g_ptr,
                 width,
                 height,
                 float(line_thresh),
                 float(flat_thresh),
-                1 if use_guides and guide_bgra is not None else 0,
                 self._u8_ptr(omega),
                 self._u8_ptr(edges),
             )
@@ -266,11 +205,32 @@ class CPUBackend:
                         edges[idx] = 1
         return omega, edges
 
+    def merge_rank(self, rank, alpha, level, opacity):
+        if self._lib is not None:
+            self._lib.kshader_layer_rank(self._u8_ptr(rank), self._u8_ptr(alpha),
+                                         len(rank), level, opacity)
+        else:
+            for i, a in enumerate(alpha):
+                if a * opacity >= 64*255:
+                    rank[i] = level
+
+    def regions(self, flat, ink, width, height, span, threshold, edges, flats=True, control=None):
+        field = bytearray(4 * width * height)
+        if self._lib is None:
+            count = fallback.regions(flat, ink, width, height, span, threshold, flats, edges, field, control)
+        else:
+            count = self._lib.kshader_depth_regions(
+                self._u8_ptr(flat), self._u8_ptr(ink), width, height, span, threshold, flats,
+                self._u8_ptr(control) if control is not None else None, self._u8_ptr(edges), self._u8_ptr(field),
+            )
+            if count < 0:
+                raise MemoryError("Insufficient memory for artwork regions.")
+        return count, field
+
     def compute_auto_normals(
         self,
         omega: bytearray,
         edges: bytearray,
-        guide_bgra: bytearray,
         width: int,
         height: int,
         radius: float,
@@ -278,8 +238,11 @@ class CPUBackend:
         profile: int,
         chisel_gamma: float,
         smooth_sigma: float,
-        use_guides: bool,
     ):
+        if not any(edges):
+            # An opaque, borderless painting can have no contour seeds.
+            field = array("f", [0, 0, 1]) * (width * height)
+            return (ctypes.c_float * len(field)).from_buffer(field)
         dist = self.allocate_float_buffer(width, height)
         normals = self.allocate_normal_buffer(width, height)
         if self._lib is not None:
@@ -290,11 +253,9 @@ class CPUBackend:
                 height,
                 dist,
             )
-            g_ptr = self._u8_ptr(guide_bgra) if guide_bgra is not None else None
-            self._lib.kshader_height_to_normals(
+            self._lib.kshader_form_normals(
                 dist,
                 self._u8_ptr(omega),
-                g_ptr,
                 width,
                 height,
                 float(radius),
@@ -302,42 +263,49 @@ class CPUBackend:
                 int(profile),
                 float(chisel_gamma),
                 float(smooth_sigma),
-                1 if use_guides and guide_bgra is not None else 0,
                 normals,
             )
             return normals
 
-        # Pure-Python fallback
-        for i in range(width * height):
-            normals[i * 3 + 2] = 1.0
+        fallback.contours(dist, normals, edges, omega, width, height, radius,
+                          depth, profile, chisel_gamma, smooth_sigma)
         return normals
 
-    def diffuse_normals(
-        self,
-        auto_normals,
-        omega: bytearray,
-        guide_bgra: bytearray,
-        width: int,
-        height: int,
-        lam: float,
-        iterations: int,
-    ):
-        out_normals = self.allocate_normal_buffer(width, height)
+    def blend_surface(self, normals, mask, w, h, weight):
         if self._lib is not None:
-            g_ptr = self._u8_ptr(guide_bgra) if guide_bgra is not None else None
-            self._lib.kshader_poisson_diffuse(
-                auto_normals,
-                self._u8_ptr(omega),
-                g_ptr,
-                width,
-                height,
-                float(lam),
-                int(iterations),
-                out_normals,
+            if not self._lib.kshader_blend_surface(self._u8_ptr(mask), w, h, weight, normals):
+                raise MemoryError("Insufficient memory for the silhouette.")
+            return
+        # Approximate the broad surface with a second, silhouette-only contour.
+        edges = bytearray(w*h)
+        for i, active in enumerate(mask):
+            if active:
+                edges[i] = (i < w or i >= w*(h-1) or i%w in (0, w-1)
+                            or not (mask[i-1] and mask[i+1] and mask[i-w] and mask[i+w]))
+        radius = max(4, math.sqrt(sum(mask)) * 0.4)
+        broad = self.compute_auto_normals(mask, edges, None, w, h, radius, 1, 0, 1,
+                                          radius * 0.08, False)
+        for i in range(0, len(normals), 3):
+            v = [(1-weight)*normals[j] + weight*broad[j] for j in range(i, i+3)]
+            length = math.hypot(*v)
+            normals[i:i+3] = [c / length for c in v]
+
+    def add_tones(self, pixels, normals, mask, w, h, radius, gain):
+        if self._lib is None:
+            fallback.add_tones(pixels, normals, mask, w, h, radius, gain)
+        elif not self._lib.kshader_add_tones(
+            self._u8_ptr(pixels), w, h, radius, gain, normals
+        ):
+            raise MemoryError("Insufficient memory for painted detail.")
+
+    def clip_passes(self, alpha, *passes):
+        if self._lib is not None:
+            self._lib.kshader_clip_passes(
+                self._u8_ptr(alpha), len(alpha), *(self._u8_ptr(p) for p in passes)
             )
-            return out_normals
-        ctypes.memmove(out_normals, auto_normals, ctypes.sizeof(auto_normals))
-        return out_normals
+        else:
+            for layer in passes:
+                layer[3::4] = bytes((a*b+127)//255 for a, b in zip(alpha, layer[3::4]))
 
     def encode_normal_bgra(
         self, normals, omega: bytearray, width: int, height: int, flip_y: bool
@@ -402,136 +370,3 @@ class CPUBackend:
             normals[i * 3 + 1] = ny * inv
             normals[i * 3 + 2] = nz * inv
         return normals
-
-    def adjust_normals(
-        self,
-        in_normals,
-        omega: bytearray,
-        width: int,
-        height: int,
-        strength: float,
-        blur_sigma: float,
-    ):
-        out_normals = self.allocate_normal_buffer(width, height)
-        if self._lib is not None:
-            self._lib.kshader_adjust_normals(
-                in_normals,
-                self._u8_ptr(omega),
-                width,
-                height,
-                float(strength),
-                float(blur_sigma),
-                out_normals,
-            )
-            return out_normals
-        ctypes.memmove(out_normals, in_normals, ctypes.sizeof(in_normals))
-        return out_normals
-
-    def relight(
-        self,
-        normals,
-        omega: bytearray,
-        width: int,
-        height: int,
-        light_dir,
-        main_light_color,
-        main_light_intensity: float,
-        highlight_color,
-        highlight_intensity: float,
-        shadow_color,
-        shadow_opacity: float,
-        shading_mode: int,
-        shadow_thresh: float,
-        softness: float,
-        high_thresh: float,
-        wrap: float,
-    ):
-        shadow_bgra = bytearray(width * height * 4)
-        main_light_bgra = bytearray(width * height * 4)
-        high_bgra = bytearray(width * height * 4)
-        lx, ly, lz = light_dir
-        ml_r, ml_g, ml_b = main_light_color
-        hl_r, hl_g, hl_b = highlight_color
-        sr, sg, sb = shadow_color
-
-        if self._lib is not None:
-            self._lib.kshader_relight(
-                normals,
-                self._u8_ptr(omega),
-                width,
-                height,
-                float(lx),
-                float(ly),
-                float(lz),
-                float(ml_r),
-                float(ml_g),
-                float(ml_b),
-                float(main_light_intensity),
-                float(hl_r),
-                float(hl_g),
-                float(hl_b),
-                float(highlight_intensity),
-                float(sr),
-                float(sg),
-                float(sb),
-                float(shadow_opacity),
-                int(shading_mode),
-                float(shadow_thresh),
-                float(softness),
-                float(high_thresh),
-                float(wrap),
-                self._u8_ptr(shadow_bgra),
-                self._u8_ptr(main_light_bgra),
-                self._u8_ptr(high_bgra),
-            )
-            return shadow_bgra, main_light_bgra, high_bgra
-
-        # Pure-Python fallback
-        for i in range(width * height):
-            if not omega[i]:
-                shadow_bgra[i * 4 : i * 4 + 4] = b"\xff\xff\xff\x00"
-                main_light_bgra[i * 4 : i * 4 + 4] = b"\x00\x00\x00\x00"
-                high_bgra[i * 4 : i * 4 + 4] = b"\x00\x00\x00\x00"
-                continue
-            d = (
-                normals[i * 3 + 0] * lx
-                + normals[i * 3 + 1] * ly
-                + normals[i * 3 + 2] * lz
-            )
-            diff = max(0.0, min(1.0, (d + wrap) / (1.0 + wrap)))
-            ms = max(
-                0.0,
-                min(
-                    1.0,
-                    1.0 - (diff - (shadow_thresh - softness)) / max(1e-4, 2 * softness),
-                ),
-            )
-            mh = max(
-                0.0,
-                min(1.0, (diff - (high_thresh - softness)) / max(1e-4, 2 * softness)),
-            )
-            ml = max(0.0, min(1.0, 1.0 - ms))
-
-            out_sr = sr
-            out_sg = sg
-            out_sb = sb
-            if ms > 0.001 and ms < 0.65:
-                t = ms / 0.65
-                out_sr = sr + (1.0 - sr) * 0.22 * (1.0 - t)
-                out_sg = sg + (1.0 - sg) * 0.16 * (1.0 - t)
-                out_sb = sb + (1.0 - sb) * 0.10 * (1.0 - t)
-            shadow_bgra[i * 4 + 0] = int(max(0, min(255, round(out_sb * 255))))
-            shadow_bgra[i * 4 + 1] = int(max(0, min(255, round(out_sg * 255))))
-            shadow_bgra[i * 4 + 2] = int(max(0, min(255, round(out_sr * 255))))
-            shadow_bgra[i * 4 + 3] = int(min(1.0, ms * shadow_opacity) * 255)
-
-            main_light_bgra[i * 4 + 0] = int(max(0, min(255, round(ml_b * 255))))
-            main_light_bgra[i * 4 + 1] = int(max(0, min(255, round(ml_g * 255))))
-            main_light_bgra[i * 4 + 2] = int(max(0, min(255, round(ml_r * 255))))
-            main_light_bgra[i * 4 + 3] = int(min(1.0, ml * main_light_intensity) * 255)
-
-            high_bgra[i * 4 + 0] = int(max(0, min(255, round(hl_b * 255))))
-            high_bgra[i * 4 + 1] = int(max(0, min(255, round(hl_g * 255))))
-            high_bgra[i * 4 + 2] = int(max(0, min(255, round(hl_r * 255))))
-            high_bgra[i * 4 + 3] = int(min(1.0, mh * highlight_intensity) * 255)
-        return shadow_bgra, main_light_bgra, high_bgra

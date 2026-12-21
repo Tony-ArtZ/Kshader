@@ -1,245 +1,55 @@
-"""Main KShaderDocker UI, layer selectors, 3-tier mode tabs, and live/debounced update loop."""
+"""KShader dock. Only this thread reads or changes Krita documents."""
+
+from concurrent.futures import ThreadPoolExecutor
 
 from krita import DockWidget, Krita
 from .engine.krita_bridge import (
-    activate_guide_brush,
-    bake_and_clean_guides,
-    ensure_kshader_hierarchy,
-    export_normal_png,
-    get_active_document,
-    list_paint_layers,
+    CORRECTIONS, activate_brush, get_active_document, list_paint_layers,
 )
 from .engine.pipeline import KShaderPipeline, RenderParams
-from .qt_compat import (
-    AlignCenter,
-    FrameNoFrame,
-    Horizontal,
-    QtCore,
-    QtGui,
-    QtWidgets,
-)
+from .engine import presets
+from .engine.presets import LIGHTING_PRESETS, LOOKS
+from .qt_compat import AlignCenter, FrameNoFrame, Horizontal, QtCore, QtGui, QtWidgets
 from .widgets.color_button import ColorButton
 from .widgets.light_sphere import LightSphereWidget
+from .widgets.point_light import PointLight
 
 
-GUIDE_PRESETS = [
-    ("Ridge", "#FFE066", "Boost outward ridge height"),
-    ("Crease", "#5C2D91", "Sharp fold / normal discontinuity"),
-    ("Flatten", "#4DD0E1", "Pin flat front-facing plane (0,0,1)"),
-    ("Tilt Up", "#FF6B6B", "45° upward-tilted surface normal"),
-    ("Tilt Down", "#4ECDC4", "45° downward-tilted surface normal"),
-    ("Tilt Left", "#A06CD5", "45° left-tilted surface normal"),
-    ("Tilt Right", "#FF9F1C", "45° right-tilted surface normal"),
-]
-
-LIGHTING_PRESETS = [
-    {
-        "name": "Standard",
-        "description": "Warm everyday key light with crisp 2-tone cel shading",
-        "light_u": 0.64,
-        "light_v": -0.62,
-        "main_light_color": "#FFEEDD",
-        "main_light_intensity": 0.38,
-        "main_light_blend": "soft_light",
-        "highlight_color": "#FFBE6F",
-        "highlight_intensity": 0.51,
-        "shadow_color": "#A51D2D",
-        "shadow_opacity": 0.27,
-        "shading_mode": 1,  # Cel (2-Tone)
-        "shadow_thresh": 0.45,
-        "softness": 0.32,
-        "highlight_thresh": 0.81,
-        "terminator_wrap": 0.15,
-    },
-    {
-        "name": "Evening",
-        "description": "Golden sunset hour with warm amber light and deep plum shadows",
-        "light_u": -0.65,
-        "light_v": -0.25,
-        "main_light_color": "#FF9C42",
-        "main_light_intensity": 0.75,
-        "main_light_blend": "soft_light",
-        "highlight_color": "#FFE299",
-        "highlight_intensity": 0.85,
-        "shadow_color": "#3D1B2D",
-        "shadow_opacity": 0.80,
-        "shading_mode": 1,
-        "shadow_thresh": 0.46,
-        "softness": 0.10,
-        "highlight_thresh": 0.78,
-        "terminator_wrap": 0.18,
-    },
-    {
-        "name": "Night",
-        "description": "Moonlit night scene with cool lavender wash and midnight navy shadows",
-        "light_u": -0.35,
-        "light_v": -0.60,
-        "main_light_color": "#99A8E8",
-        "main_light_intensity": 0.65,
-        "main_light_blend": "soft_light",
-        "highlight_color": "#E2E8FF",
-        "highlight_intensity": 0.60,
-        "shadow_color": "#14172E",
-        "shadow_opacity": 0.85,
-        "shading_mode": 1,
-        "shadow_thresh": 0.52,
-        "softness": 0.12,
-        "highlight_thresh": 0.86,
-        "terminator_wrap": 0.10,
-    },
-    {
-        "name": "Morning",
-        "description": "Fresh early dawn sunlight with gentle peach tones and sky-blue shadows",
-        "light_u": -0.55,
-        "light_v": -0.35,
-        "main_light_color": "#FFDFC4",
-        "main_light_intensity": 0.55,
-        "main_light_blend": "soft_light",
-        "highlight_color": "#FFFEEB",
-        "highlight_intensity": 0.80,
-        "shadow_color": "#2C3966",
-        "shadow_opacity": 0.68,
-        "shading_mode": 1,
-        "shadow_thresh": 0.48,
-        "softness": 0.10,
-        "highlight_thresh": 0.82,
-        "terminator_wrap": 0.16,
-    },
-    {
-        "name": "Simple light",
-        "description": "High-key direct sun from above with bright ivory wash and crisp highlights",
-        "light_u": -0.40,
-        "light_v": -0.65,
-        "main_light_color": "#FFF8EC",
-        "main_light_intensity": 0.55,
-        "main_light_blend": "soft_light",
-        "highlight_color": "#FFFFFF",
-        "highlight_intensity": 0.90,
-        "shadow_color": "#36332D",
-        "shadow_opacity": 0.72,
-        "shading_mode": 1,
-        "shadow_thresh": 0.48,
-        "softness": 0.08,
-        "highlight_thresh": 0.80,
-        "terminator_wrap": 0.14,
-    },
-    {
-        "name": "Faint backlight",
-        "description": "Subject in shade with subtle cyan rim light along the edge",
-        "light_u": 0.80,
-        "light_v": -0.60,
-        "main_light_color": "#B89C8D",
-        "main_light_intensity": 0.35,
-        "main_light_blend": "soft_light",
-        "highlight_color": "#7CE4F8",
-        "highlight_intensity": 0.90,
-        "shadow_color": "#2B2022",
-        "shadow_opacity": 0.75,
-        "shading_mode": 1,
-        "shadow_thresh": 0.60,
-        "softness": 0.10,
-        "highlight_thresh": 0.78,
-        "terminator_wrap": 0.08,
-    },
-    {
-        "name": "Backlight",
-        "description": "Brilliant golden sun rim from behind with warm bounce fill in the front",
-        "light_u": 0.75,
-        "light_v": -0.70,
-        "main_light_color": "#C78852",
-        "main_light_intensity": 0.55,
-        "main_light_blend": "soft_light",
-        "highlight_color": "#FFF3D6",
-        "highlight_intensity": 1.00,
-        "shadow_color": "#331916",
-        "shadow_opacity": 0.82,
-        "shading_mode": 1,
-        "shadow_thresh": 0.62,
-        "softness": 0.08,
-        "highlight_thresh": 0.72,
-        "terminator_wrap": 0.06,
-    },
-    {
-        "name": "Stage light",
-        "description": "Theatrical stage concert spotlights with aqua wash and dark navy shadows",
-        "light_u": 0.15,
-        "light_v": -0.85,
-        "main_light_color": "#36E5E8",
-        "main_light_intensity": 0.75,
-        "main_light_blend": "soft_light",
-        "highlight_color": "#C7FFFF",
-        "highlight_intensity": 0.95,
-        "shadow_color": "#0E2336",
-        "shadow_opacity": 0.85,
-        "shading_mode": 1,
-        "shadow_thresh": 0.48,
-        "softness": 0.09,
-        "highlight_thresh": 0.75,
-        "terminator_wrap": 0.15,
-    },
-    {
-        "name": "Color light",
-        "description": "Intense neon cyan frontal light shining across the subject",
-        "light_u": -0.60,
-        "light_v": -0.30,
-        "main_light_color": "#00F0FF",
-        "main_light_intensity": 0.85,
-        "main_light_blend": "soft_light",
-        "highlight_color": "#FFFFFF",
-        "highlight_intensity": 1.00,
-        "shadow_color": "#0C2B36",
-        "shadow_opacity": 0.78,
-        "shading_mode": 1,
-        "shadow_thresh": 0.45,
-        "softness": 0.08,
-        "highlight_thresh": 0.75,
-        "terminator_wrap": 0.18,
-    },
-    {
-        "name": "High Contrast",
-        "description": "Dramatic stormy magenta fill with electric cyan rim highlight and obsidian shadows",
-        "light_u": 0.45,
-        "light_v": -0.80,
-        "main_light_color": "#A638C6",
-        "main_light_intensity": 0.65,
-        "main_light_blend": "soft_light",
-        "highlight_color": "#4DF2FF",
-        "highlight_intensity": 1.00,
-        "shadow_color": "#180829",
-        "shadow_opacity": 0.88,
-        "shading_mode": 1,
-        "shadow_thresh": 0.55,
-        "softness": 0.06,
-        "highlight_thresh": 0.76,
-        "terminator_wrap": 0.10,
-    },
-]
+_RENDERER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="KShader render")
 
 
 class KShaderDocker(DockWidget):
+    ASYNC_PIXELS = 262144
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle("KShader")
         self._pipeline = KShaderPipeline()
         self._params = RenderParams()
         self._layers_map = []
+        self._root_id = object()
+        self._comparing = None
+        self._ready = False
+        self._painting = False
+        self._editing = None
         self._is_updating_ui = False
-        self._is_rendering = False
-
-        # Debounce timer for settled preview (renders after interaction settles)
+        self._sliders = {}
+        self._saved = presets.saved_presets()
+        self._saved_labels = {}
+        self._job = None
+        self._pending = None
+        self._refresh_requested = False
+        self._revision = 0
+        self._poll = QtCore.QTimer(self)
+        self._poll.timeout.connect(self._finish_job)
         self._settle_timer = QtCore.QTimer(self)
         self._settle_timer.setSingleShot(True)
-        self._settle_timer.setInterval(280)
-        self._settle_timer.timeout.connect(self._on_settled_preview)
-
+        self._settle_timer.timeout.connect(self._commit)
+        self._preview_timer = QtCore.QTimer(self)
+        self._preview_timer.setSingleShot(True)
+        self._preview_timer.timeout.connect(lambda: self._render(proxy=True))
         self._build_ui()
-        # Apply Standard preset (index 1) as the default without triggering a render
-        self._is_updating_ui = True
-        try:
-            self.combo_preset.setCurrentIndex(1)
-        finally:
-            self._is_updating_ui = False
-        self._on_preset_changed(1)
+        self.visibilityChanged.connect(lambda visible: visible or self._restore_output())
         self._connect_krita_notifier()
         self._refresh_layers()
 
@@ -247,833 +57,563 @@ class KShaderDocker(DockWidget):
         try:
             notifier = Krita.instance().notifier()
             notifier.setActive(True)
-            notifier.imageCreated.connect(lambda _doc=None: self._refresh_layers())
-            notifier.imageClosed.connect(lambda _url=None: self._refresh_layers())
+            notifier.imageCreated.connect(self._refresh_layers)
+            notifier.imageClosed.connect(self._refresh_layers)
         except Exception:
             pass
 
     def canvasChanged(self, canvas):
         self._refresh_layers()
 
-    def _mark_custom_preset(self):
-        if (
-            not self._is_updating_ui
-            and hasattr(self, "combo_preset")
-            and self.combo_preset.currentIndex() != 0
-        ):
-            self._is_updating_ui = True
-            try:
-                self.combo_preset.setCurrentIndex(0)
-            finally:
-                self._is_updating_ui = False
-
-    def _make_slider_row(
-        self,
-        parent_layout,
-        label_text,
-        min_val,
-        max_val,
-        init_val,
-        scale=1.0,
-        suffix="",
-        on_change=None,
-        live_proxy=False,
-    ):
-        row = QtWidgets.QHBoxLayout()
+    def _slider(self, layout, name, label, maximum, tip):
+        container = QtWidgets.QWidget()
+        row = QtWidgets.QHBoxLayout(container)
         row.setContentsMargins(0, 0, 0, 0)
-        lbl = QtWidgets.QLabel(label_text)
-        lbl.setMinimumWidth(112)
+        title = QtWidgets.QLabel(label)
+        title.setMinimumWidth(self.fontMetrics().horizontalAdvance("Main light"))
         slider = QtWidgets.QSlider(Horizontal)
-        slider.setRange(int(round(min_val * scale)), int(round(max_val * scale)))
-        slider.setValue(int(round(init_val * scale)))
-        val_lbl = QtWidgets.QLabel()
-        val_lbl.setMinimumWidth(46)
-        val_lbl.setAlignment(AlignCenter)
-
-        def fmt(raw_v):
-            v = raw_v / scale
-            if scale >= 100:
-                return f"{v:.2f}{suffix}"
-            if scale >= 10:
-                return f"{v:.1f}{suffix}"
-            return f"{int(round(v))}{suffix}"
-
-        val_lbl.setText(fmt(slider.value()))
-
-        def handle_move(raw_v):
-            val_lbl.setText(fmt(raw_v))
-            if self._is_updating_ui:
-                return
-            self._mark_custom_preset()
-            if on_change is not None:
-                on_change(raw_v / scale)
-            if live_proxy:
-                self._schedule_settled_preview()
-
-        def handle_release():
-            if not self._is_updating_ui and live_proxy:
-                self._commit_settled_immediately()
-
-        slider.valueChanged.connect(handle_move)
-        slider.sliderReleased.connect(handle_release)
-
-        row.addWidget(lbl)
+        slider.setAccessibleName(label)
+        slider.setRange(10 if name == "reach" else 0, maximum)
+        value = QtWidgets.QLabel()
+        value.setMinimumWidth(self.fontMetrics().horizontalAdvance("100%"))
+        row.addWidget(title)
         row.addWidget(slider, 1)
-        row.addWidget(val_lbl)
-        parent_layout.addLayout(row)
-        return lbl, slider, val_lbl
+        row.addWidget(value)
+        layout.addWidget(container)
+        container.setToolTip(tip)
+
+        def changed(raw):
+            value.setText(f"{raw}%")
+            if not self._is_updating_ui:
+                setattr(self._params, name, raw/100)
+                self.point_pad.reach = self._params.reach
+                self.point_pad.update()
+                self._custom()
+                self._schedule()
+
+        self._sliders[name] = slider
+        slider.valueChanged.connect(changed)
+        slider.sliderReleased.connect(self._commit)
+        return container
+
+    def _add_preset(self, name, data):
+        # Preview the three colors in the menu, including artist presets.
+        params = presets.restore(data)
+        pixmap = QtGui.QPixmap(36, 14)
+        painter = QtGui.QPainter(pixmap)
+        for i, key in enumerate(("shadow_color", "main_light_color", "highlight_color")):
+            painter.fillRect(i*12, 0, 12, 14, QtGui.QColor.fromRgbF(*getattr(params, key)))
+        painter.end()
+        self.combo_preset.addItem(QtGui.QIcon(pixmap), name)
+        self.combo_preset.setItemData(
+            self.combo_preset.count()-1, data.get("description", "Saved preset"),
+            QtCore.Qt.ItemDataRole.ToolTipRole)
 
     def _build_ui(self):
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(FrameNoFrame)
+        body = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(body)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(6)
 
-        root_widget = QtWidgets.QWidget()
-        main_layout = QtWidgets.QVBoxLayout(root_widget)
-        main_layout.setContentsMargins(8, 8, 8, 8)
-        main_layout.setSpacing(8)
+        def heading(title, action, tip, callback):
+            row = QtWidgets.QHBoxLayout()
+            label = QtWidgets.QLabel(title)
+            font = label.font()
+            font.setBold(True)
+            label.setFont(font)
+            row.addWidget(label, 1)
+            button = QtWidgets.QToolButton()
+            button.setText(action)
+            button.setAutoRaise(True)
+            button.setToolTip(tip)
+            button.clicked.connect(callback)
+            row.addWidget(button)
+            layout.addLayout(row)
 
-        # 1. Source Layer Selectors
-        src_group = QtWidgets.QGroupBox("Source Layers")
-        src_grid = QtWidgets.QGridLayout(src_group)
-        src_grid.setSpacing(6)
+        def selector(grid, row, label):
+            combo = QtWidgets.QComboBox()
+            combo.setAccessibleName(label)
+            combo.setMinimumContentsLength(5)
+            combo.setSizeAdjustPolicy(
+                QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+            )
+            title = QtWidgets.QLabel(label)
+            title.setBuddy(combo)
+            grid.addWidget(title, row, 0)
+            grid.addWidget(combo, row, 1)
+            grid.setColumnStretch(1, 1)
+            return combo
 
-        self.combo_line = QtWidgets.QComboBox()
-        self.combo_flat = QtWidgets.QComboBox()
-        self.btn_refresh = QtWidgets.QPushButton("↻")
-        self.btn_refresh.setFixedWidth(28)
-        self.btn_refresh.setToolTip("Refresh document layers")
-        self.btn_refresh.clicked.connect(self._refresh_layers)
+        heading("Artwork", "Refresh", "Reload the layer list", self._refresh_layers)
+        sources = QtWidgets.QGridLayout()
+        self.combo_flat = selector(sources, 0, "Flats")
+        self.combo_line = selector(sources, 1, "Ink")
+        self.combo_line.currentIndexChanged.connect(self._source_changed)
+        self.combo_flat.currentIndexChanged.connect(self._source_changed)
+        layout.addLayout(sources)
 
-        self.combo_line.currentIndexChanged.connect(self._on_source_layer_changed)
-        self.combo_flat.currentIndexChanged.connect(self._on_source_layer_changed)
+        heading("Lighting", "Reset", "Restore standard lighting and volume", self._reset_light)
+        choices = QtWidgets.QGridLayout()
+        self.combo_look = selector(choices, 0, "Look")
+        self.combo_look.addItems(list(LOOKS))
+        self.combo_look.currentTextChanged.connect(self._look_changed)
+        self.combo_preset = selector(choices, 1, "Preset")
+        self.combo_preset.setIconSize(QtCore.QSize(36, 14))
+        self.combo_preset.addItem("Custom")
+        for preset in LIGHTING_PRESETS:
+            self._add_preset(preset["name"], preset)
+        for name, data in self._saved.items():
+            # An older artist preset can share a name with a new built-in.
+            label = name
+            while self.combo_preset.findText(label) >= 0:
+                label += " (saved)"
+            self._saved_labels[label] = name
+            self._add_preset(label, data)
+        save = QtWidgets.QToolButton()
+        save.setText("Save")
+        save.setToolTip("Save these settings as a new preset")
+        save.clicked.connect(self._save_preset)
+        choices.addWidget(save, 1, 2)
+        choices.addWidget(self.combo_look, 0, 1, 1, 2)
+        self.combo_flat.setToolTip("Select a paint layer or a group to use its layer order.")
+        self.combo_preset.currentIndexChanged.connect(self._preset_changed)
+        for grid in (sources, choices):
+            grid.setColumnMinimumWidth(0, self.fontMetrics().horizontalAdvance("Preset") + 8)
+        layout.addLayout(choices)
+        self.hint = QtWidgets.QLabel(LOOKS["Auto"])
+        self.hint.setWordWrap(True)
+        layout.addWidget(self.hint)
 
-        src_grid.addWidget(QtWidgets.QLabel("Line Art:"), 0, 0)
-        src_grid.addWidget(self.combo_line, 0, 1)
-        src_grid.addWidget(self.btn_refresh, 0, 2)
-        src_grid.addWidget(QtWidgets.QLabel("Flat Colors:"), 1, 0)
-        src_grid.addWidget(self.combo_flat, 1, 1, 1, 2)
-        main_layout.addWidget(src_group)
-
-        # 2. 3-Tier Workflow Mode Tabs
-        self.tabs = QtWidgets.QTabWidget()
-        self._build_tab_auto()
-        self._build_tab_guides()
-        self._build_tab_normal_map()
-        main_layout.addWidget(self.tabs)
-
-        # 3. Interactive Light Sphere & Colors
-        light_group = QtWidgets.QGroupBox("Light Sphere & Palette")
-        light_vbox = QtWidgets.QVBoxLayout(light_group)
-        light_vbox.setSpacing(6)
-
-        # Preset selector row
-        preset_row = QtWidgets.QHBoxLayout()
-        preset_row.addWidget(QtWidgets.QLabel("Preset:"))
-        self.combo_preset = QtWidgets.QComboBox()
-        self.combo_preset.addItem("— Custom —")
-        for p in LIGHTING_PRESETS:
-            self.combo_preset.addItem(p["name"])
-        self.combo_preset.setToolTip("Select a lighting preset to quickly set all colors and parameters")
-        self.combo_preset.currentIndexChanged.connect(self._on_preset_changed)
-        preset_row.addWidget(self.combo_preset, 1)
-        light_vbox.addLayout(preset_row)
-
+        self.light_type = QtWidgets.QComboBox()
+        self.light_type.addItems(["Directional", "Point"])
+        self.light_type.setAccessibleName("Light type")
+        self.light_type.currentIndexChanged.connect(self._type_changed)
+        choices.addWidget(QtWidgets.QLabel("Light"), 2, 0)
+        choices.addWidget(self.light_type, 2, 1, 1, 2)
         sphere_row = QtWidgets.QHBoxLayout()
+        sphere_row.setSpacing(10)
         self.sphere = LightSphereWidget()
-        self.sphere.lightChanged.connect(self._on_sphere_drag)
-        self.sphere.lightCommitted.connect(self._on_sphere_commit)
-
-        sphere_side = QtWidgets.QVBoxLayout()
-        self.lbl_angles = QtWidgets.QLabel(self.sphere.azimuth_elevation_text())
-        self.lbl_angles.setAlignment(AlignCenter)
-        self.lbl_angles.setStyleSheet("font-size: 11px; color: #BBBBBB;")
-
-        self.btn_reset_light = QtWidgets.QPushButton("Reset Light")
-        self.btn_reset_light.clicked.connect(self._on_reset_light_clicked)
-
-        self.btn_main_light_color = ColorButton("#FFEEDD", "Main Light")
-        self.btn_main_light_color.colorChanged.connect(self._on_main_light_color_changed)
-        self.btn_main_light_color.colorCommitted.connect(lambda _c: self._commit_settled_immediately())
-
-        self.btn_highlight_color = ColorButton("#FFBE6F", "Highlight")
-        self.btn_highlight_color.colorChanged.connect(self._on_highlight_color_changed)
-        self.btn_highlight_color.colorCommitted.connect(lambda _c: self._commit_settled_immediately())
-
-        self.btn_shadow_color = ColorButton("#A51D2D", "Shadow")
-        self.btn_shadow_color.colorChanged.connect(self._on_shadow_color_changed)
-        self.btn_shadow_color.colorCommitted.connect(lambda _c: self._commit_settled_immediately())
-
-        sphere_side.addWidget(self.lbl_angles)
-        sphere_side.addWidget(self.btn_main_light_color)
-        sphere_side.addWidget(self.btn_highlight_color)
-        sphere_side.addWidget(self.btn_shadow_color)
-        sphere_side.addWidget(self.btn_reset_light)
-        sphere_side.addStretch(1)
-
+        self.sphere.setToolTip(
+            "Drag toward the light source. Use the outer ring for rim light. "
+            "Arrow keys fine-tune the direction. Right-click to reset.")
+        self.sphere.lightChanged.connect(self._sphere_drag)
+        self.sphere.lightCommitted.connect(lambda u, v: self._commit())
         sphere_row.addWidget(self.sphere)
-        sphere_row.addLayout(sphere_side, 1)
-        light_vbox.addLayout(sphere_row)
+        self.point_pad = PointLight()
+        self.point_pad.moved.connect(self._point_drag)
+        self.point_pad.committed.connect(self._commit)
+        sphere_row.addWidget(self.point_pad)
+        side = QtWidgets.QVBoxLayout()
+        self.direction = QtWidgets.QLabel()
+        self.direction.setAlignment(AlignCenter)
+        side.addWidget(self.direction)
+        self.colors = {}
+        for key, label in (("main_light_color", "Light"), ("highlight_color", "Glint"),
+                           ("shadow_color", "Shade")):
+            button = ColorButton(LIGHTING_PRESETS[0][key], label)
+            button.colorChanged.connect(lambda color, k=key: self._color_changed(k))
+            button.colorCommitted.connect(lambda color: self._commit())
+            self.colors[key] = button
+            side.addWidget(button)
+        sphere_row.addLayout(side, 1)
+        layout.addLayout(sphere_row)
+        self.reach_row = self._slider(layout, "reach", "Reach", 150, "Size of the light pool")
+        self._slider(layout, "amount", "Strength", 150, "Fade all lighting together")
+        self._slider(layout, "normal_strength", "Volume", 300, "Roundness and shadow length")
 
-        self._ml_intensity_lbl, self._ml_intensity_slider, self._ml_intensity_val = \
-            self._make_slider_row(
-                light_vbox,
-                "Main Light",
-                0.0,
-                1.5,
-                self._params.main_light_intensity,
-                scale=100.0,
-                suffix="",
-                on_change=lambda v: (
-                    setattr(self._params, "main_light_intensity", v),
-                    self._mark_custom_preset(),
-                ),
-                live_proxy=True,
-            )
-        self._hl_intensity_lbl, self._hl_intensity_slider, self._hl_intensity_val = \
-            self._make_slider_row(
-                light_vbox,
-                "Highlight",
-                0.0,
-                1.5,
-                self._params.highlight_intensity,
-                scale=100.0,
-                suffix="",
-                on_change=lambda v: (
-                    setattr(self._params, "highlight_intensity", v),
-                    self._mark_custom_preset(),
-                ),
-                live_proxy=True,
-            )
-        self._sh_opacity_lbl, self._sh_opacity_slider, self._sh_opacity_val = \
-            self._make_slider_row(
-                light_vbox,
-                "Shadow Opacity",
-                0.0,
-                1.0,
-                self._params.shadow_opacity,
-                scale=100.0,
-                suffix="",
-                on_change=lambda v: (
-                    setattr(self._params, "shadow_opacity", v),
-                    self._mark_custom_preset(),
-                ),
-                live_proxy=True,
-            )
-        main_layout.addWidget(light_group)
+        self.layer_toggle = QtWidgets.QToolButton()
+        self.layer_toggle.setText("Layer strength")
+        self.layer_toggle.setAutoRaise(True)
+        self.layer_toggle.setCheckable(True)
+        self.layer_toggle.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        layout.addWidget(self.layer_toggle)
+        self.layer_controls = QtWidgets.QWidget()
+        levels = QtWidgets.QVBoxLayout(self.layer_controls)
+        levels.setContentsMargins(0, 0, 0, 0)
+        for key, label in (("shadow", "Shadow"), ("main_light", "Main light"),
+                           ("highlight", "Highlight")):
+            self._slider(levels, key + "_strength", label, 150,
+                         f"Adjust only the {label} layer. 100% keeps the preset strength.")
+        layout.addWidget(self.layer_controls)
+        self.layer_toggle.toggled.connect(self._show_layer_controls)
+        self._show_layer_controls(False)
 
-        # 4. Shading Style Controls
-        style_group = QtWidgets.QGroupBox("Shading Style")
-        style_vbox = QtWidgets.QVBoxLayout(style_group)
-        style_vbox.setSpacing(6)
-
-        mode_row = QtWidgets.QHBoxLayout()
-        self.btn_group_style = QtWidgets.QButtonGroup(self)
-        for idx, title in enumerate(("Smooth", "Cel (2-Tone)", "Cel (3-Tone)")):
-            btn = QtWidgets.QPushButton(title)
-            btn.setCheckable(True)
-            if idx == self._params.shading_mode:
-                btn.setChecked(True)
-            self.btn_group_style.addButton(btn, idx)
-            mode_row.addWidget(btn)
-        self.btn_group_style.idClicked.connect(self._on_shading_style_changed)
-        style_vbox.addLayout(mode_row)
-
-        _, self._sh_thresh_slider, _ = self._make_slider_row(
-            style_vbox,
-            "Shadow Threshold",
-            0.0,
-            1.0,
-            self._params.shadow_thresh,
-            scale=100.0,
-            on_change=lambda v: setattr(self._params, "shadow_thresh", v),
-            live_proxy=True,
-        )
-        _, self._softness_slider, _ = self._make_slider_row(
-            style_vbox,
-            "Softness / Feather",
-            0.01,
-            0.50,
-            self._params.softness,
-            scale=100.0,
-            on_change=lambda v: setattr(self._params, "softness", v),
-            live_proxy=True,
-        )
-        _, self._hl_thresh_slider, _ = self._make_slider_row(
-            style_vbox,
-            "Highlight Thresh",
-            0.0,
-            1.0,
-            self._params.highlight_thresh,
-            scale=100.0,
-            on_change=lambda v: setattr(self._params, "highlight_thresh", v),
-            live_proxy=True,
-        )
-        _, self._wrap_slider, _ = self._make_slider_row(
-            style_vbox,
-            "Terminator Wrap",
-            0.0,
-            0.50,
-            self._params.terminator_wrap,
-            scale=100.0,
-            on_change=lambda v: setattr(self._params, "terminator_wrap", v),
-            live_proxy=True,
-        )
-        main_layout.addWidget(style_group)
-
-        # 5. Backend Status & Action Footer
-        footer_box = QtWidgets.QVBoxLayout()
-        footer_box.setSpacing(6)
-
-        backend_row = QtWidgets.QHBoxLayout()
-        self.lbl_backend = QtWidgets.QLabel(
-            f"Engine: {self._pipeline.active_backend_label(False)}"
-        )
-        self.lbl_backend.setStyleSheet("font-size: 11px; color: #9AA0A6;")
-        self.chk_force_cpu = QtWidgets.QCheckBox("Force CPU")
-        self.chk_force_cpu.toggled.connect(self._on_force_cpu_toggled)
-        backend_row.addWidget(self.lbl_backend, 1)
-        backend_row.addWidget(self.chk_force_cpu)
-        footer_box.addLayout(backend_row)
-
-        self.btn_generate = QtWidgets.QPushButton("Generate / Update Shading")
+        actions = QtWidgets.QHBoxLayout()
+        self.btn_generate = QtWidgets.QPushButton("Shade artwork")
         self.btn_generate.setMinimumHeight(32)
         self.btn_generate.setStyleSheet(
-            "QPushButton { background-color: #2E6BE6; color: white; font-weight: bold; border-radius: 4px; }"
-            "QPushButton:hover { background-color: #3C7AF5; }"
+            "QPushButton:enabled {background: #3462bd; color: white; font-weight: bold;"
+            " border-radius: 4px;} QPushButton:hover:enabled {background: #4272cf;}"
         )
-        self.btn_generate.clicked.connect(self._on_generate_clicked)
+        self.btn_generate.clicked.connect(self._generate)
+        actions.addWidget(self.btn_generate, 1)
+        self.compare = QtWidgets.QPushButton("Original")
+        self.compare.setMinimumHeight(32)
+        self.compare.setToolTip("Hold to see the artwork without KShader")
+        self.compare.pressed.connect(self._show_original)
+        self.compare.released.connect(self._restore_output)
+        actions.addWidget(self.compare)
+        layout.addLayout(actions)
 
-        self.btn_bake = QtWidgets.QPushButton("Bake & Clean Guides")
-        self.btn_bake.clicked.connect(self._on_bake_clicked)
-
-        footer_box.addWidget(self.btn_generate)
-        footer_box.addWidget(self.btn_bake)
-        main_layout.addLayout(footer_box)
-        main_layout.addStretch(1)
-
-        scroll.setWidget(root_widget)
+        self.tools = QtWidgets.QWidget()
+        row = QtWidgets.QHBoxLayout(self.tools)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(3)
+        for name, tip in zip(CORRECTIONS, (
+            "Bring this shape forward", "Push this shape behind others",
+            "Leave painted pixels unshaded",
+        )):
+            brush = QtWidgets.QPushButton(name)
+            brush.setToolTip(tip + ". Paint with any color, then apply.")
+            brush.clicked.connect(lambda _, key=name: self._brush(key))
+            row.addWidget(brush)
+        heading("Refine", "Touch-ups", "Paint finishing details on a separate layer",
+                lambda: self._brush("Touch-ups"))
+        layout.addWidget(self.tools)
+        self.lbl_backend = QtWidgets.QLabel()
+        self.lbl_backend.setWordWrap(True)
+        layout.addWidget(self.lbl_backend)
+        layout.addStretch()
+        scroll.setWidget(body)
         self.setWidget(scroll)
 
-    def _build_tab_auto(self):
-        tab = QtWidgets.QWidget()
-        vbox = QtWidgets.QVBoxLayout(tab)
-        vbox.setSpacing(6)
+    def _show_layer_controls(self, expanded):
+        arrows = QtCore.Qt.ArrowType
+        self.layer_toggle.setArrowType(arrows.DownArrow if expanded else arrows.RightArrow)
+        self.layer_controls.setVisible(expanded)
 
-        prof_row = QtWidgets.QHBoxLayout()
-        prof_row.addWidget(QtWidgets.QLabel("Curvature Profile:"))
-        self.combo_profile = QtWidgets.QComboBox()
-        self.combo_profile.addItems(["Spherical Dome", "Smooth Bevel", "Sharp Chisel"])
-        self.combo_profile.currentIndexChanged.connect(self._on_profile_changed)
-        prof_row.addWidget(self.combo_profile, 1)
-        vbox.addLayout(prof_row)
+    def _show_original(self):
+        doc = get_active_document()
+        if not self._ready or not doc or doc.rootNode().uniqueId() != self._root_id:
+            return
+        node = self._pipeline.layers["group"]
+        if node.visible():
+            self._comparing = doc, node
+            node.setVisible(False)
+            doc.refreshProjection()
 
-        self._gamma_lbl, self._gamma_slider, self._gamma_val = self._make_slider_row(
-            vbox,
-            "Chisel Gamma",
-            0.40,
-            2.00,
-            self._params.chisel_gamma,
-            scale=100.0,
-            on_change=lambda v: (
-                setattr(self._params, "chisel_gamma", v),
-                self._pipeline.invalidate_from_auto(),
-            ),
-        )
-        self._set_gamma_controls_enabled(False)
-
-        self._make_slider_row(
-            vbox,
-            "Inflation Radius",
-            5,
-            300,
-            self._params.inflation_radius,
-            scale=1.0,
-            suffix="px",
-            on_change=lambda v: (
-                setattr(self._params, "inflation_radius", v),
-                self._pipeline.invalidate_from_auto(),
-            ),
-        )
-        self._make_slider_row(
-            vbox,
-            "Relief Depth",
-            0.1,
-            5.0,
-            self._params.relief_depth,
-            scale=10.0,
-            on_change=lambda v: (
-                setattr(self._params, "relief_depth", v),
-                self._pipeline.invalidate_from_auto(),
-            ),
-        )
-        self._make_slider_row(
-            vbox,
-            "Edge Smoothing",
-            0.0,
-            10.0,
-            self._params.edge_smoothing,
-            scale=10.0,
-            suffix="px",
-            on_change=lambda v: (
-                setattr(self._params, "edge_smoothing", v),
-                self._pipeline.invalidate_from_auto(),
-            ),
-        )
-        self._make_slider_row(
-            vbox,
-            "Line Threshold",
-            0.05,
-            0.90,
-            self._params.line_thresh,
-            scale=100.0,
-            on_change=lambda v: (
-                setattr(self._params, "line_thresh", v),
-                self._pipeline.invalidate_all(),
-            ),
-        )
-        self._make_slider_row(
-            vbox,
-            "Flat Edge Sens.",
-            0.01,
-            0.50,
-            self._params.flat_thresh,
-            scale=100.0,
-            on_change=lambda v: (
-                setattr(self._params, "flat_thresh", v),
-                self._pipeline.invalidate_all(),
-            ),
-        )
-        self.tabs.addTab(tab, "Auto")
-
-    def _set_gamma_controls_enabled(self, enabled: bool):
-        self._gamma_lbl.setEnabled(enabled)
-        self._gamma_slider.setEnabled(enabled)
-        self._gamma_val.setEnabled(enabled)
-
-    def _build_tab_guides(self):
-        tab = QtWidgets.QWidget()
-        vbox = QtWidgets.QVBoxLayout(tab)
-        vbox.setSpacing(6)
-
-        hint = QtWidgets.QLabel(
-            "Select a stroke preset to paint directional/ridge/crease hints on KShader Guides:"
-        )
-        hint.setWordWrap(True)
-        hint.setStyleSheet("font-size: 11px; color: #BBBBBB;")
-        vbox.addWidget(hint)
-
-        grid = QtWidgets.QGridLayout()
-        grid.setSpacing(4)
-        for i, (label, hex_col, tip) in enumerate(GUIDE_PRESETS):
-            btn = QtWidgets.QPushButton(label)
-            btn.setToolTip(tip)
-            qc = QtGui.QColor(hex_col)
-            lum = 0.299 * qc.redF() + 0.587 * qc.greenF() + 0.114 * qc.blueF()
-            fg = "#111111" if lum > 0.55 else "#FFFFFF"
-            btn.setStyleSheet(
-                f"QPushButton {{ background-color: {hex_col}; color: {fg}; border-radius: 3px; padding: 4px; font-weight: 600; font-size: 11px; }}"
-            )
-            btn.clicked.connect(
-                lambda _chk=False, c=hex_col: self._on_guide_preset_clicked(c)
-            )
-            grid.addWidget(btn, i // 2, i % 2)
-        vbox.addLayout(grid)
-
-        self._make_slider_row(
-            vbox,
-            "Guide Influence",
-            0.0,
-            1.0,
-            self._params.guide_influence,
-            scale=100.0,
-            suffix="%",
-            on_change=lambda v: (
-                setattr(self._params, "guide_influence", v),
-                self._pipeline.invalidate_from_diffuse(),
-            ),
-        )
-
-        self.btn_recompute_guides = QtWidgets.QPushButton(
-            "Recompute Normals from Guides"
-        )
-        self.btn_recompute_guides.clicked.connect(self._on_recompute_guides)
-        vbox.addWidget(self.btn_recompute_guides)
-        self.tabs.addTab(tab, "Guide Strokes")
-
-    def _build_tab_normal_map(self):
-        tab = QtWidgets.QWidget()
-        vbox = QtWidgets.QVBoxLayout(tab)
-        vbox.setSpacing(6)
-
-        row_top = QtWidgets.QHBoxLayout()
-        self.chk_show_normal = QtWidgets.QCheckBox("Show Normal Layer")
-        self.chk_show_normal.toggled.connect(self._on_toggle_normal_layer)
-        self.chk_flip_y = QtWidgets.QCheckBox("DirectX (-Y)")
-        self.chk_flip_y.setToolTip(
-            "Toggle Green channel between OpenGL (+Y Up) and DirectX (-Y Down)"
-        )
-        self.chk_flip_y.toggled.connect(self._on_flip_y_toggled)
-        row_top.addWidget(self.chk_show_normal)
-        row_top.addWidget(self.chk_flip_y)
-        vbox.addLayout(row_top)
-
-        self._make_slider_row(
-            vbox,
-            "Normal Strength",
-            0.0,
-            3.0,
-            self._params.normal_strength,
-            scale=100.0,
-            on_change=lambda v: (
-                setattr(self._params, "normal_strength", v),
-                self._pipeline.invalidate_from_normal_adjust(),
-            ),
-        )
-        self._make_slider_row(
-            vbox,
-            "Normal Blur",
-            0.0,
-            10.0,
-            self._params.normal_blur,
-            scale=10.0,
-            suffix="px",
-            on_change=lambda v: (
-                setattr(self._params, "normal_blur", v),
-                self._pipeline.invalidate_from_normal_adjust(),
-            ),
-        )
-
-        self.btn_import_normal = QtWidgets.QPushButton("Import Edits from Normal Layer")
-        self.btn_import_normal.clicked.connect(self._on_import_normal_edits)
-        vbox.addWidget(self.btn_import_normal)
-
-        self.btn_export_normal = QtWidgets.QPushButton("Export Normal PNG...")
-        self.btn_export_normal.clicked.connect(self._on_export_normal_png)
-        vbox.addWidget(self.btn_export_normal)
-        self.tabs.addTab(tab, "Normal Map")
+    def _restore_output(self):
+        if self._comparing:
+            doc, node = self._comparing
+            self._comparing = None
+            try:
+                node.setVisible(True)
+                doc.refreshProjection()
+            except RuntimeError:
+                # Krita can close the document before delivering mouse release.
+                pass
 
     def _selected_nodes(self):
-        line_idx = self.combo_line.currentIndex()
-        flat_idx = self.combo_flat.currentIndex()
-        line_node = (
-            self._layers_map[line_idx][1]
-            if 0 <= line_idx < len(self._layers_map)
-            else None
-        )
-        flat_node = (
-            self._layers_map[flat_idx][1]
-            if 0 <= flat_idx < len(self._layers_map)
-            else None
-        )
-        return line_node, flat_node
+        def node(index):
+            return self._layers_map[index][1] if 0 <= index < len(self._layers_map) else None
+        return node(self.combo_line.currentIndex() - 1), node(self.combo_flat.currentIndex())
 
     def _refresh_layers(self):
         doc = get_active_document()
+        root = doc.rootNode().uniqueId() if doc else None
+        new_document = root != self._root_id
+        stored = presets.read_document(doc) if new_document else {}
+        old_line, old_flat = self._selected_nodes() if root == self._root_id else (None, None)
+        self._root_id = root
         self._is_updating_ui = True
         try:
-            prev_line = self.combo_line.currentText().strip()
-            prev_flat = self.combo_flat.currentText().strip()
-
             self._layers_map = list_paint_layers(doc)
             self.combo_line.clear()
             self.combo_flat.clear()
-
-            line_guess = 0
-            flat_guess = 0
-            active_node = doc.activeNode() if doc else None
-
-            for idx, (label, node) in enumerate(self._layers_map):
+            self.combo_line.addItem("None (optional)")
+            active = doc.activeNode() if doc else None
+            flat, line, named, previous = 0, 0, None, None
+            for i, (label, node) in enumerate(self._layers_map):
                 self.combo_line.addItem(label)
                 self.combo_flat.addItem(label)
-                low = label.strip().lower()
-                if (
-                    any(k in low for k in ("line", "ink", "outline"))
-                    or node.blendingMode() == "multiply"
-                ):
-                    line_guess = idx
-                if any(k in low for k in ("flat", "color", "base", "fill")):
-                    flat_guess = idx
-                if active_node is not None and node == active_node:
-                    flat_guess = idx
-
-            if prev_line:
-                for i, (lbl, _) in enumerate(self._layers_map):
-                    if lbl.strip() == prev_line:
-                        line_guess = i
-                        break
-            if prev_flat:
-                for i, (lbl, _) in enumerate(self._layers_map):
-                    if lbl.strip() == prev_flat:
-                        flat_guess = i
-                        break
-
+                name = label.strip().lower()
+                if node == active:
+                    flat = i
+                if any(word in name for word in ("flat", "base", "fill")):
+                    named = i
+                if old_line is None and (name in ("line", "ink", "lines") or any(
+                    word in name for word in ("line art", "lineart", "outline", "inks")
+                )):
+                    line = i + 1
+                if node == old_flat:
+                    previous = i
+                if node == old_line:
+                    line = i + 1
+            if previous is not None:
+                flat = previous
+                if old_line is None:
+                    line = 0
+            elif named is not None and (flat == line-1 or active is None):
+                flat = named
+            if stored:
+                indexes = {str(n.uniqueId()): i for i, (_, n) in enumerate(self._layers_map)}
+                flat = indexes.get(str(stored.get("flat")), flat)
+                line = indexes.get(str(stored.get("ink")), -1) + 1
             if self._layers_map:
-                self.combo_line.setCurrentIndex(line_guess)
-                self.combo_flat.setCurrentIndex(flat_guess)
+                self.combo_flat.setCurrentIndex(flat)
+                self.combo_line.setCurrentIndex(0 if line == flat+1 else line)
         finally:
             self._is_updating_ui = False
+        if new_document:
+            self._params = presets.restore(stored)
+            name = stored.get("preset", LIGHTING_PRESETS[0]["name"])
+            if stored and "pad_version" not in stored and isinstance(name, str):
+                name = next((label for label, key in self._saved_labels.items() if key == name),
+                            "Custom")
+            self._sync(name if isinstance(name, str) else "Custom")
+        self._source_changed()
 
-    def _update_backend_status(self, elapsed_ms: float = None):
-        base = self._pipeline.active_backend_label(self._params.force_cpu)
-        if elapsed_ms is not None and elapsed_ms > 0.0:
-            self.lbl_backend.setText(f"Engine: {base} ({elapsed_ms:.1f} ms)")
-        else:
-            self.lbl_backend.setText(f"Engine: {base}")
-
-    def _on_source_layer_changed(self):
-        if not self._is_updating_ui:
-            self._pipeline.invalidate_all()
-
-    def _on_profile_changed(self, idx: int):
-        self._params.curvature_profile = idx
-        self._set_gamma_controls_enabled(idx == 2)
-        self._pipeline.invalidate_from_auto()
-
-    def _schedule_settled_preview(self):
-        """Debounces canvas updates so dragging sliders, sphere, or color dialog doesn't freeze the screen."""
-        self._settle_timer.start(280)
-
-    def _commit_settled_immediately(self):
-        """Immediately commits preview to canvas without waiting for debounce (e.g. on mouse release / dialog accept)."""
-        self._settle_timer.stop()
-        self._on_settled_preview()
-
-    def _on_settled_preview(self):
-        if self._is_rendering:
-            self._settle_timer.start(60)
-            return
-        self._is_rendering = True
-        try:
-            self._on_full_res_commit(write_normal=False)
-        finally:
-            self._is_rendering = False
-
-    def _on_reset_light_clicked(self):
-        self.sphere.resetLight()
-        self._is_updating_ui = True
-        try:
-            self.btn_main_light_color.setColor(QtGui.QColor("#FFEEDD"), emit_signal=False)
-            self.btn_highlight_color.setColor(QtGui.QColor("#FFBE6F"), emit_signal=False)
-            self.btn_shadow_color.setColor(QtGui.QColor("#A51D2D"), emit_signal=False)
-            self._ml_intensity_slider.setValue(38)
-            self._hl_intensity_slider.setValue(51)
-            self._sh_opacity_slider.setValue(27)
-        finally:
-            self._is_updating_ui = False
-        self._params.main_light_color = (1.0, 0.933, 0.867)
-        self._params.main_light_intensity = 0.38
-        self._params.highlight_color = (1.0, 0.745, 0.435)
-        self._params.highlight_intensity = 0.51
-        self._params.shadow_color = (0.647, 0.114, 0.176)
-        self._params.shadow_opacity = 0.27
-        self._update_sphere_colors()
-        self._commit_settled_immediately()
-
-    def _update_sphere_colors(self):
-        self.sphere.setColors(
-            self.btn_main_light_color.color(),
-            self.btn_highlight_color.color(),
-            self.btn_shadow_color.color(),
-        )
-
-    def _on_sphere_drag(self, u: float, v: float, is_dragging: bool):
-        self._params.light_u = u
-        self._params.light_v = v
-        self.lbl_angles.setText(self.sphere.azimuth_elevation_text())
-        self._mark_custom_preset()
-        self._schedule_settled_preview()
-
-    def _on_sphere_commit(self, u: float, v: float):
-        self._params.light_u = u
-        self._params.light_v = v
-        self._mark_custom_preset()
-        self._commit_settled_immediately()
-
-    @staticmethod
-    def _compute_dark_shadow_color(light_qc: QtGui.QColor) -> QtGui.QColor:
-        h, s, v, _ = light_qc.getHsvF()
-        if s < 0.08:
-            return QtGui.QColor("#2B234A")
-        shadow_h = (h + 0.5) % 1.0
-        shadow_s = max(0.40, min(0.75, s * 1.25))
-        shadow_v = 0.20
-        res = QtGui.QColor()
-        res.setHsvF(shadow_h, shadow_s, shadow_v)
-        return res
-
-    def _on_main_light_color_changed(self, color: QtGui.QColor):
-        self._params.main_light_color = (color.redF(), color.greenF(), color.blueF())
-        self._update_sphere_colors()
-        self._mark_custom_preset()
-        self._schedule_settled_preview()
-
-    def _on_highlight_color_changed(self, color: QtGui.QColor):
-        self._params.highlight_color = (color.redF(), color.greenF(), color.blueF())
-        self._update_sphere_colors()
-        self._mark_custom_preset()
-        self._schedule_settled_preview()
-
-    def _on_shadow_color_changed(self, color: QtGui.QColor):
-        self._params.shadow_color = (color.redF(), color.greenF(), color.blueF())
-        self._update_sphere_colors()
-        self._mark_custom_preset()
-        self._schedule_settled_preview()
-
-    def _on_preset_changed(self, combo_index: int):
+    def _source_changed(self):
         if self._is_updating_ui:
             return
-        if combo_index == 0:
-            # "— Custom —" selected; don't apply anything
-            return
-        preset = LIGHTING_PRESETS[combo_index - 1]  # offset by 1 for Custom item
+        self._stop_timers()
+        self._revision += 1
+        self._pending = None
+        if self._editing:
+            doc, marks = self._editing
+            self._editing = None
+            try:
+                marks.setVisible(False)
+                doc.refreshProjection()
+            except RuntimeError:
+                pass
+        self._painting = self._ready = False
+        self._restore_output()
+        self.compare.setEnabled(False)
+        self.tools.setEnabled(False)
+        self._refresh_requested = False
+        self._pipeline.invalidate_all()
+        self.point_pad.set_surface(None)
+        ink, flat = self._selected_nodes()
+        self.btn_generate.setEnabled(flat is not None and flat != ink)
+        self.btn_generate.setText("Shade artwork")
+        self.hint.setText(LOOKS[self._params.look])
+        self.lbl_backend.setText(
+            "Choose your artwork." if flat is None else
+            "Choose a separate ink layer." if flat == ink else
+            "Select a group to use layer order."
+        )
+
+    def _sync(self, name):
         self._is_updating_ui = True
+        p = self._params
         try:
-            ml_qc = QtGui.QColor(preset["main_light_color"])
-            hl_qc = QtGui.QColor(preset["highlight_color"])
-            sh_qc = QtGui.QColor(preset["shadow_color"])
-
-            self.btn_main_light_color.setColor(ml_qc, emit_signal=False)
-            self.btn_highlight_color.setColor(hl_qc, emit_signal=False)
-            self.btn_shadow_color.setColor(sh_qc, emit_signal=False)
-
-            self._params.main_light_color = (ml_qc.redF(), ml_qc.greenF(), ml_qc.blueF())
-            self._params.main_light_intensity = preset["main_light_intensity"]
-            self._params.main_light_blend = preset["main_light_blend"]
-            self._params.highlight_color = (hl_qc.redF(), hl_qc.greenF(), hl_qc.blueF())
-            self._params.highlight_intensity = preset["highlight_intensity"]
-            self._params.shadow_color = (sh_qc.redF(), sh_qc.greenF(), sh_qc.blueF())
-            self._params.shadow_opacity = preset["shadow_opacity"]
-            self._params.shading_mode = preset["shading_mode"]
-            self._params.shadow_thresh = preset["shadow_thresh"]
-            self._params.softness = preset["softness"]
-            self._params.highlight_thresh = preset["highlight_thresh"]
-            self._params.terminator_wrap = preset["terminator_wrap"]
-
-            # Update light sphere position
-            self.sphere.setLightUV(preset["light_u"], preset["light_v"], emit_signal=False)
-            self._params.light_u = preset["light_u"]
-            self._params.light_v = preset["light_v"]
-            self.lbl_angles.setText(self.sphere.azimuth_elevation_text())
-
-            # Update intensity & shading sliders
-            self._ml_intensity_slider.setValue(int(round(preset["main_light_intensity"] * 100)))
-            self._hl_intensity_slider.setValue(int(round(preset["highlight_intensity"] * 100)))
-            self._sh_opacity_slider.setValue(int(round(preset["shadow_opacity"] * 100)))
-            self._sh_thresh_slider.setValue(int(round(preset["shadow_thresh"] * 100)))
-            self._softness_slider.setValue(int(round(preset["softness"] * 100)))
-            self._hl_thresh_slider.setValue(int(round(preset["highlight_thresh"] * 100)))
-            self._wrap_slider.setValue(int(round(preset["terminator_wrap"] * 100)))
-
-            # Update shading mode buttons
-            for btn_id, btn in enumerate(self.btn_group_style.buttons()):
-                btn.setChecked(btn_id == preset["shading_mode"])
+            self.combo_look.setCurrentText(p.look)
+            self.combo_preset.setCurrentIndex(max(0, self.combo_preset.findText(name)))
+            index = self.combo_preset.currentIndex()
+            if 1 <= index <= len(LIGHTING_PRESETS):
+                self.combo_preset.setToolTip(LIGHTING_PRESETS[index-1]["description"])
+            else:
+                self.combo_preset.setToolTip("Save the current lighting to use it again.")
+            self.light_type.setCurrentIndex(int(p.point))
+            for key, button in self.colors.items():
+                button.setColor(QtGui.QColor.fromRgbF(*getattr(p, key)), emit_signal=False)
+            for key, slider in self._sliders.items():
+                slider.setValue(round(getattr(p, key)*100))
+            self.sphere.setLightUV(p.light_u, p.light_v, emit_signal=False)
+            self.point_pad.x_pos, self.point_pad.y_pos = p.point_x, p.point_y
+            self.point_pad.reach = p.reach
+            self.hint.setText(LOOKS[p.look])
+            self._update_light()
         finally:
             self._is_updating_ui = False
 
-        self._update_sphere_colors()
-        self._commit_settled_immediately()
+    def _custom(self):
+        self.combo_preset.setCurrentIndex(0)
+        self.combo_preset.setToolTip("Save the current lighting to use it again.")
 
-    def _on_shading_style_changed(self, idx: int):
-        self._params.shading_mode = idx
-        self._mark_custom_preset()
-        self._commit_settled_immediately()
+    def _look_changed(self, look):
+        if not self._is_updating_ui:
+            self._params.look = look
+            self.hint.setText(LOOKS[look])
+            if self.combo_preset.currentIndex() > len(LIGHTING_PRESETS):
+                self._custom()
+            self._commit()
 
-    def _on_force_cpu_toggled(self, checked: bool):
-        self._params.force_cpu = checked
-        self._update_backend_status()
-
-    def _on_guide_preset_clicked(self, hex_color: str):
-        doc = get_active_document()
-        _, flat_node = self._selected_nodes()
-        activate_guide_brush(doc, flat_node, hex_color)
-
-    def _on_recompute_guides(self):
-        self._pipeline.invalidate_all()
-        self._on_full_res_commit(write_normal=True)
-
-    def _on_toggle_normal_layer(self, visible: bool):
-        doc = get_active_document()
-        if doc is None:
+    def _preset_changed(self, index):
+        if index <= 0 or self._is_updating_ui:
             return
-        _, flat_node = self._selected_nodes()
-        layers = ensure_kshader_hierarchy(doc, flat_node)
-        layers["normal"].setVisible(visible)
-        if visible:
-            doc.setActiveNode(layers["normal"])
-        doc.refreshProjection()
+        name = self.combo_preset.currentText()
+        if index > len(LIGHTING_PRESETS):
+            self._params = presets.restore(self._saved[self._saved_labels[name]])
+        else:
+            self._params = presets.restore(
+                LIGHTING_PRESETS[index-1], RenderParams(look=self._params.look))
+        self._sync(name)
+        self._commit()
 
-    def _on_flip_y_toggled(self, checked: bool):
-        self._params.flip_green_dx = checked
-        self._pipeline.invalidate_from_normal_adjust()
-        self._on_full_res_commit(write_normal=True)
-
-    def _on_import_normal_edits(self):
-        doc = get_active_document()
-        line_node, flat_node = self._selected_nodes()
-        if doc is None or flat_node is None:
+    def _save_preset(self):
+        name, ok = QtWidgets.QInputDialog.getText(self, "Save lighting", "Preset name")
+        name = name.strip()
+        if not ok or not name:
             return
-        self._pipeline.import_edits_from_normal_layer(doc, flat_node, self._params)
-        ms = self._pipeline.render(
-            doc,
-            line_node,
-            flat_node,
-            self._params,
-            is_proxy=False,
-            write_normal_layer=False,
+        if self.combo_preset.findText(name) >= 0:
+            self.lbl_backend.setText("That name is in use. Choose another name.")
+            return
+        self._saved[name] = presets.settings(self._params)
+        if not presets.store_presets(self._saved):
+            self.lbl_backend.setText("Could not save the preset.")
+            del self._saved[name]
+            return
+        self._saved_labels[name] = name
+        self._add_preset(name, self._saved[name])
+        self.combo_preset.setCurrentIndex(self.combo_preset.count()-1)
+
+    def _reset_light(self):
+        self._params = RenderParams(look=self._params.look)
+        self._sync(LIGHTING_PRESETS[0]["name"])
+        self._commit()
+
+    def _type_changed(self, index):
+        if not self._is_updating_ui:
+            self._params.point = bool(index)
+            self._custom()
+            self._update_light()
+            self._commit()
+
+    def _update_light(self):
+        point = self._params.point
+        self.point_pad.setVisible(point)
+        self.reach_row.setVisible(point)
+        self.sphere.setVisible(not point)
+        self.sphere.setColors(*(button.color() for button in self.colors.values()))
+        self.point_pad.color = self.colors["main_light_color"].color()
+        self.point_pad.update()
+        self.direction.setText("Drag dot" if point else self.sphere.direction_name())
+
+    def _color_changed(self, key):
+        setattr(self._params, key, self.colors[key].rgb_tuple())
+        self._custom()
+        self._update_light()
+        self._schedule()
+
+    def _sphere_drag(self, u, v, dragging):
+        self._params.light_u, self._params.light_v = u, v
+        self.direction.setText(self.sphere.direction_name())
+        self._custom()
+        if dragging:
+            self._preview()
+
+    def _point_drag(self, x, y):
+        self._params.point_x, self._params.point_y = x, y
+        self._custom()
+        self._preview()
+
+    def _preview(self):
+        if self._ready and not self._painting and self._pipeline.cpu.is_native:
+            if not self._preview_timer.isActive():
+                self._preview_timer.start(55)
+
+    def _brush(self, name):
+        doc = get_active_document()
+        _, flat = self._selected_nodes()
+        if not self._ready or not doc or not flat or self._job:
+            return
+        self._stop_timers()
+        layer = activate_brush(doc, flat, name)
+        self._painting = name in CORRECTIONS
+        self._editing = (doc, layer) if self._painting else None
+        self.btn_generate.setText("Apply marks" if self._painting else "Update shading")
+        self.lbl_backend.setText(
+            f"{name} · Paint with any color. Erase to undo." if self._painting else
+            "Paint here to keep your edits when shading changes."
         )
-        self._update_backend_status(ms)
 
-    def _on_export_normal_png(self):
-        doc = get_active_document()
-        if doc is None:
+    def _stop_timers(self):
+        self._preview_timer.stop()
+        self._settle_timer.stop()
+
+    def _can_relight(self):
+        rendering = self._job is not None and self._job[2] == self._revision
+        return (self._ready or rendering) and not self._painting
+
+    def _schedule(self):
+        if self._can_relight():
+            self._settle_timer.start(200)
+
+    def _commit(self):
+        self._stop_timers()
+        if self._can_relight():
+            self._render()
+
+    def _generate(self):
+        self._stop_timers()
+        self._revision += 1
+        self._refresh_requested = True
+        self._render()
+
+    def _render(self, proxy=False):
+        if self._job:
+            # Coalesce drags. A pending full frame always wins over a proxy.
+            self._pending = proxy and self._pending is not False
             return
-        _, flat_node = self._selected_nodes()
-        layers = ensure_kshader_hierarchy(doc, flat_node)
-        path, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self,
-            "Export Normal Map PNG",
-            f"{doc.name()}_normal.png",
-            "PNG Images (*.png)",
-        )
-        if path:
-            export_normal_png(doc, layers["normal"], path)
-
-    def _on_full_res_commit(self, write_normal: bool = False):
         doc = get_active_document()
-        line_node, flat_node = self._selected_nodes()
-        if doc is None or flat_node is None:
+        if not doc or doc.rootNode().uniqueId() != self._root_id:
+            self._refresh_layers()
             return
-        ms = self._pipeline.render(
-            doc,
-            line_node,
-            flat_node,
-            self._params,
-            is_proxy=False,
-            write_normal_layer=write_normal,
-        )
-        self._update_backend_status(ms)
-
-    def _on_generate_clicked(self):
-        self._pipeline.invalidate_all()
-        doc = get_active_document()
-        line_node, flat_node = self._selected_nodes()
-        if doc is None or flat_node is None:
+        ink, flat = self._selected_nodes()
+        if not flat or ink == flat:
             return
-        ms = self._pipeline.render(
-            doc,
-            line_node,
-            flat_node,
-            self._params,
-            is_proxy=False,
-            write_normal_layer=True,
-        )
-        self._update_backend_status(ms)
-        # Explicitly hide normal map layer after generating
-        layers = ensure_kshader_hierarchy(doc, flat_node)
-        layers["normal"].setVisible(False)
-        self.chk_show_normal.setChecked(False)
-        doc.refreshProjection()
+        try:
+            request = self._pipeline.snapshot(
+                doc, ink, flat, self._params, proxy, self._refresh_requested)
+            self._refresh_requested = False
+            if doc.width()*doc.height() >= self.ASYNC_PIXELS or not self._pipeline.cpu.is_native:
+                future = _RENDERER.submit(self._pipeline.compute, request)
+                self._job = (future, request, self._revision)
+                self._poll.start(16)
+                self.tools.setEnabled(False)
+                if not proxy:
+                    self.lbl_backend.setText("Shading…")
+                return
+            self._display(doc, flat, request, self._pipeline.compute(request))
+        except Exception as exc:
+            self._failed(exc)
 
-    def _on_bake_clicked(self):
-        bake_and_clean_guides(get_active_document())
+    def _finish_job(self):
+        future, request, revision = self._job
+        if not future.done():
+            return
+        self._poll.stop()
+        self._job = None
+        pending, self._pending = self._pending, None
+        try:
+            doc = get_active_document()
+            if revision == self._revision and doc and doc.rootNode().uniqueId() == self._root_id:
+                ink, flat = self._selected_nodes()
+                if request.identity == self._pipeline.identity(doc, ink, flat, self._params.look):
+                    self._display(doc, flat, request, future.result(), pending is None)
+                elif pending is None:
+                    self._source_changed()
+            if pending is not None:
+                self._render(pending)
+        except Exception as exc:
+            self._failed(exc)
+
+    def _display(self, doc, flat, request, result, persist=True):
+        new_surface = self._pipeline.scene is None
+        info = self._pipeline.publish(doc, flat, result)
+        self._editing = None
+        self._ready = True
+        self._painting = False
+        self.tools.setEnabled(True)
+        self.compare.setEnabled(True)
+        self.btn_generate.setText("Update shading")
+        scene = self._pipeline.scene
+        if new_surface:
+            self.point_pad.set_surface(scene.surface)
+        look = scene.artwork.look(request.params.look)
+        self.hint.setText(("Auto chose " + look + ". " if request.params.look == "Auto" else "")
+                          + LOOKS[look])
+        self.lbl_backend.setToolTip(info)
+        self.lbl_backend.setText("Hold Original to compare.")
+        if persist and not request.proxy:
+            ink, _ = self._selected_nodes()
+            presets.write_document(doc, request.params, flat, ink, self.combo_preset.currentText())
+
+    def _failed(self, exc):
+        self._source_changed()
+        self.lbl_backend.setText(str(exc) or "Insufficient memory for this document.")

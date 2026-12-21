@@ -47,7 +47,8 @@ class ColorButton(QtWidgets.QPushButton):
         )
         fg = "#111111" if lum > 0.55 else "#F4F4F4"
         hex_str = self._color.name().upper()
-        self.setText(f"{self._prefix} {hex_str}".strip())
+        self.setText(self._prefix or hex_str)
+        self.setToolTip(hex_str)
         self.setStyleSheet(
             f"""
             QPushButton {{

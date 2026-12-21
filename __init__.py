@@ -1,7 +1,9 @@
-"""KShader — Interactive 2.5D/3D Shading Assist Docker Plugin for Krita 5.3+ and 6.0+."""
+"""KShader shading assistant for flat artwork in Krita."""
 
 from krita import DockWidgetFactory, DockWidgetFactoryBase, Krita
 from .docker import KShaderDocker
+
+__version__ = "2.0.0"
 
 
 def _dock_right_position():

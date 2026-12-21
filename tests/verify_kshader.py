@@ -80,18 +80,17 @@ def test_extract_edges_smoke():
 
     c_u8 = ctypes.c_uint8
 
-    lib.kshader_extract_edges.argtypes = [
-        ctypes.POINTER(c_u8), ctypes.POINTER(c_u8), ctypes.POINTER(c_u8),
+    lib.kshader_contour_edges.argtypes = [
+        ctypes.POINTER(c_u8), ctypes.POINTER(c_u8),
         ctypes.c_int, ctypes.c_int, ctypes.c_float, ctypes.c_float,
-        ctypes.c_int, ctypes.POINTER(c_u8), ctypes.POINTER(c_u8),
+        ctypes.POINTER(c_u8), ctypes.POINTER(c_u8),
     ]
-    lib.kshader_extract_edges.restype = None
+    lib.kshader_contour_edges.restype = None
 
-    lib.kshader_extract_edges(
+    lib.kshader_contour_edges(
         (c_u8 * len(line)).from_buffer(line),
         (c_u8 * len(flat)).from_buffer(flat),
-        None,
-        W, H, 0.25, 0.08, 0,
+        W, H, 0.25, 0.08,
         (c_u8 * n).from_buffer(omega),
         (c_u8 * n).from_buffer(edges),
     )
@@ -147,19 +146,17 @@ def test_normals_smoke():
     center_dist = dist[(H // 2) * W + W // 2]
     assert center_dist > 0, f"Center pixel dist should be > 0, got {center_dist}"
 
-    lib.kshader_height_to_normals.argtypes = [
+    lib.kshader_form_normals.argtypes = [
         ctypes.POINTER(ctypes.c_float), ctypes.POINTER(c_u8),
-        ctypes.POINTER(c_u8),
         ctypes.c_int, ctypes.c_int, ctypes.c_float, ctypes.c_float,
         ctypes.c_int, ctypes.c_float, ctypes.c_float,
-        ctypes.c_int, ctypes.POINTER(ctypes.c_float),
+        ctypes.POINTER(ctypes.c_float),
     ]
-    lib.kshader_height_to_normals.restype = None
-    lib.kshader_height_to_normals(
+    lib.kshader_form_normals.restype = None
+    lib.kshader_form_normals(
         dist,
         (c_u8 * n).from_buffer(omega_mask),
-        None,
-        W, H, 65.0, 1.6, 0, 0.75, 1.5, 0, normals,
+        W, H, 65.0, 1.6, 0, 0.75, 1.5, normals,
     )
 
     # Z component of center pixel should be large (front-facing)
@@ -228,61 +225,16 @@ def test_encode_decode_roundtrip():
 # ---------------------------------------------------------------------------
 
 def test_relight_smoke():
-    lib, _ = _load_lib()
-    if lib is None:
-        print("SKIP: test_relight_smoke (no native library)")
-        return
-
-    W, H = 4, 4
-    n = W * H
-    c_u8 = ctypes.c_uint8
-
-    normals = (ctypes.c_float * (n * 3))()
-    omega = bytearray(n)
-    for i in range(n):
-        omega[i] = 1
-        normals[i * 3 + 2] = 1.0  # straight up
-
-    shadow = bytearray(n * 4)
-    main_light = bytearray(n * 4)
-    highlight = bytearray(n * 4)
-
-    lib.kshader_relight.argtypes = [
-        ctypes.POINTER(ctypes.c_float), ctypes.POINTER(c_u8),
-        ctypes.c_int, ctypes.c_int,
-        ctypes.c_float, ctypes.c_float, ctypes.c_float,  # lx, ly, lz
-        ctypes.c_float, ctypes.c_float, ctypes.c_float,  # ml_r, ml_g, ml_b
-        ctypes.c_float,                                   # ml_intensity
-        ctypes.c_float, ctypes.c_float, ctypes.c_float,  # hl_r, hl_g, hl_b
-        ctypes.c_float,                                   # hl_intensity
-        ctypes.c_float, ctypes.c_float, ctypes.c_float,  # sr, sg, sb
-        ctypes.c_float,                                   # shadow_opacity
-        ctypes.c_int,                                     # shading_mode
-        ctypes.c_float, ctypes.c_float,                   # shadow_thresh, softness
-        ctypes.c_float, ctypes.c_float,                   # high_thresh, wrap
-        ctypes.POINTER(c_u8), ctypes.POINTER(c_u8), ctypes.POINTER(c_u8),
-    ]
-    lib.kshader_relight.restype = None
-    lib.kshader_relight(
-        normals,
-        (c_u8 * n).from_buffer(omega),
-        W, H,
-        0.0, 0.0, 1.0,   # light from front
-        1.0, 0.9, 0.8,   # warm main light
-        0.50,
-        1.0, 1.0, 1.0,   # white highlight
-        0.75,
-        0.0, 0.0, 0.1,   # dark shadow color
-        0.75,
-        0,               # smooth mode
-        0.48, 0.12,
-        0.82, 0.15,
-        (c_u8 * len(shadow)).from_buffer(shadow),
-        (c_u8 * len(main_light)).from_buffer(main_light),
-        (c_u8 * len(highlight)).from_buffer(highlight),
-    )
-
-    # With front-facing normals and frontal light, shadow alpha should be near 0
+    from test_adaptive import CPUBackend
+    from kshader.engine import lighting
+    cpu = CPUBackend()
+    assert cpu.is_native
+    flat = bytearray([170, 185, 200, 255])
+    normals = (ctypes.c_float*3)(0, 0, 1)
+    s = lighting.Lighting((1,1,1,.8), (1,1,1,.8), (.3,.3,.3,.5),
+                          (0,0,1), (0,0,0), 1, 1, .45, .1, .8, .15, 1, 0)
+    shadow, main_light, highlight = lighting.shade(
+        cpu, normals, flat, flat, bytearray(4), 1, 1, s)
     assert shadow[3] < 128, f"Shadow alpha should be low for front-lit pixel, got {shadow[3]}"
     # Main light alpha should be active for front-lit pixel
     assert main_light[3] > 60, f"Main light alpha should be active for front-lit pixel, got {main_light[3]}"
@@ -292,62 +244,25 @@ def test_relight_smoke():
 
 
 # ---------------------------------------------------------------------------
-# Test: guide influence (Tilt Left stroke steers normals left)
-# ---------------------------------------------------------------------------
-
-def test_guide_influence_smoke():
+# A single depth mark must affect its color component only.
+def test_depth_correction():
     lib, _ = _load_lib()
-    if lib is None:
-        print("SKIP: test_guide_influence_smoke (no native library)")
-        return
-
-    W, H = 32, 32
-    n = W * H
-    c_u8 = ctypes.c_uint8
-
-    omega = bytearray([1] * n)
-    auto_normals = (ctypes.c_float * (n * 3))()
-    # Fill auto_normals with flat (0, 0, 1)
+    w = 32
+    n = w*w
+    buf = ctypes.c_uint8 * (4*n)
+    pixels, ink, control, field = buf(), buf(), buf(), buf()
+    edges = (ctypes.c_uint8*n)()
     for i in range(n):
-        auto_normals[i * 3 + 2] = 1.0
-
-    # Draw a "Tilt Left" guide stroke (#A06CD5 -> R=160, G=108, B=213) at x=10..14, y=10..22
-    guide_bgra = bytearray(n * 4)
-    for y in range(10, 23):
-        for x in range(10, 15):
-            idx = (y * W + x) * 4
-            guide_bgra[idx + 0] = 213  # B
-            guide_bgra[idx + 1] = 108  # G
-            guide_bgra[idx + 2] = 160  # R
-            guide_bgra[idx + 3] = 255  # A
-
-    out_normals = (ctypes.c_float * (n * 3))()
-
-    lib.kshader_poisson_diffuse.argtypes = [
-        ctypes.POINTER(ctypes.c_float), ctypes.POINTER(c_u8),
-        ctypes.POINTER(c_u8), ctypes.c_int, ctypes.c_int,
-        ctypes.c_float, ctypes.c_int, ctypes.POINTER(ctypes.c_float),
-    ]
-    lib.kshader_poisson_diffuse.restype = None
-
-    lib.kshader_poisson_diffuse(
-        auto_normals,
-        (c_u8 * n).from_buffer(omega),
-        (c_u8 * len(guide_bgra)).from_buffer(guide_bgra),
-        W, H, 0.05, 32, out_normals,
-    )
-
-    # Check that pixels at and around the guide have tilted left (nx < -0.3)
-    nx_at_guide = out_normals[(16 * W + 12) * 3 + 0]
-    assert nx_at_guide < -0.3, f"Expected normal to tilt left at guide, got nx={nx_at_guide}"
-
-    # Check that guide influence diffused several pixels away (e.g. at x=18, y=16)
-    nx_diffused = out_normals[(16 * W + 18) * 3 + 0]
-    assert nx_diffused < -0.1, f"Expected guide influence to diffuse into neighbor area, got nx={nx_diffused}"
-    print("PASS: guide influence smoke (directional steering & propagation verified)")
+        pixels[4*i+3] = 255
+        pixels[4*i] = 255 if i%w >= 16 else 0
+    control[1] = 255
+    count = lib.kshader_depth_regions(pixels, ink, w, w, ctypes.c_float(w),
+                                      ctypes.c_float(.1), 1, control, edges, field)
+    assert count == 2
+    assert field[4*(n-w)] > 240 and field[4*(n-1)] < 200
+    print("PASS: depth mark propagates within one region")
 
 
-# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
@@ -358,7 +273,7 @@ if __name__ == "__main__":
         test_normals_smoke,
         test_encode_decode_roundtrip,
         test_relight_smoke,
-        test_guide_influence_smoke,
+        test_depth_correction,
     ]
     passed = failed = 0
     for t in tests:

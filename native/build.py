@@ -76,7 +76,7 @@ def build_native_library(force: bool = True) -> Path:
                     compiler,
                     "-O3",
                     "-std=c99",
-                    "-fPIC",
+                    "-fno-math-errno", "-fPIC",
                     "-shared",
                     str(src_path),
                     "-o",
