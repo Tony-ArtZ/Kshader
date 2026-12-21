@@ -35,6 +35,9 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Test Python-only package without site packages
+        run: python -S tests/test_portable.py
+
       - name: Compile native library
         run: python native/build.py
 
@@ -73,17 +76,30 @@ jobs:
       - name: Run verification test suite
         run: python tests/verify_kshader.py
 
-      - name: Package KShader.zip
+      - name: Package accelerated and Python-only plugins
         run: |
           python package_plugin.py --prebuilt
+          python package_plugin.py --python-only
           unzip -t KShader.zip
+          unzip -t KShader-python.zip
+
+      - name: Upload installable plugins
+        uses: actions/upload-artifact@v4
+        with:
+          name: KShader-plugins
+          path: |
+            KShader.zip
+            KShader-python.zip
+          if-no-files-found: error
 
       - name: Publish versioned release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           name: KShader ${{ github.ref_name }}
-          files: KShader.zip
+          files: |
+            KShader.zip
+            KShader-python.zip
           fail_on_unmatched_files: true
           make_latest: true
           body: |
@@ -96,6 +112,6 @@ jobs:
 
             **Installation**
 
-            1. Download **KShader.zip** below. It includes native libraries for Linux, Windows and macOS.
+            1. Download **KShader.zip** for accelerated rendering on Linux, Windows and macOS, or **KShader-python.zip** for Python-only rendering.
             2. In Krita, choose **Tools → Scripts → Import Python Plugin from File…** and select the ZIP.
             3. Enable KShader in the Python Plugin Manager, restart Krita and open **Settings → Dockers → KShader**.

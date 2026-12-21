@@ -1,4 +1,4 @@
-"""ctypes wrapper around kshader_core.c (with automatic JIT build & pure-Python fallback)."""
+"""Use the bundled native library when available, otherwise render in Python."""
 
 from array import array
 import ctypes
@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 from . import fallback
 from . import lighting
-from ..native.build import build_native_library, get_binary_name
+from ..native.build import get_binary_name
 
 
 class CPUBackend:
@@ -19,14 +19,12 @@ class CPUBackend:
         return self._lib is not None
 
     def _load_library(self):
-        pkg_dir = Path(__file__).resolve().parent.parent
-        bin_path = pkg_dir / "bin" / get_binary_name()
-        if not bin_path.exists():
-            try:
-                bin_path = build_native_library(force=False)
-            except Exception:
-                self._lib = None
-                return
+        bin_dir = Path(__file__).resolve().parents[1] / "bin"
+        if not bin_dir.is_dir():
+            return
+        bin_path = bin_dir / get_binary_name()
+        if not bin_path.is_file():
+            return
 
         try:
             lib = ctypes.CDLL(str(bin_path))
@@ -169,7 +167,7 @@ class CPUBackend:
             )
             return omega, edges
 
-        # Pure-Python fallback if C compiler unavailable
+        # Pure-Python fallback
         lt255 = int(line_thresh * 255)
         ft2 = flat_thresh * flat_thresh
         for i in range(n):
@@ -283,9 +281,14 @@ class CPUBackend:
                 edges[i] = (i < w or i >= w*(h-1) or i%w in (0, w-1)
                             or not (mask[i-1] and mask[i+1] and mask[i-w] and mask[i+w]))
         radius = max(4, math.sqrt(sum(mask)) * 0.4)
-        broad = self.compute_auto_normals(mask, edges, None, w, h, radius, 1, 0, 1,
-                                          radius * 0.08, False)
-        for i in range(0, len(normals), 3):
+        broad = self.compute_auto_normals(
+            mask, edges, w, h, radius=radius, depth=1, profile=0,
+            chisel_gamma=1, smooth_sigma=radius * 0.08,
+        )
+        for pixel, active in enumerate(mask):
+            if not active:
+                continue
+            i = 3 * pixel
             v = [(1-weight)*normals[j] + weight*broad[j] for j in range(i, i+3)]
             length = math.hypot(*v)
             normals[i:i+3] = [c / length for c in v]

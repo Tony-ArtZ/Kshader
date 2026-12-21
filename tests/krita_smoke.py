@@ -1,5 +1,6 @@
 """Run with kritarunner -s krita_smoke -f run and tests on PYTHONPATH."""
 import sys
+import time
 from pathlib import Path
 from krita import Krita
 
@@ -15,6 +16,17 @@ def run(*args):
     finally:
         sys.stdout.flush()
         sys.stderr.flush()
+
+
+def wait_for_render(ui, docker):
+    """Both large native frames and Python-only renders finish asynchronously."""
+    deadline = time.monotonic() + (120 if ui._pipeline.cpu.is_native else 600)
+    while ui._job:
+        if time.monotonic() > deadline:
+            raise TimeoutError("Timed out while shading artwork")
+        docker.QtCore.QCoreApplication.processEvents()
+        time.sleep(.005)
+    assert ui._ready, ui.lbl_backend.text()
 
 
 def verify(depth):
@@ -40,10 +52,11 @@ def verify(depth):
         ui = docker.KShaderDocker()
         ui.combo_flat.setCurrentIndex(ui.combo_flat.findText("Flats"))
         ui._generate()
-        assert ui._ready, ui.lbl_backend.text()
+        wait_for_render(ui, docker)
         layers = bridge.ensure_kshader_hierarchy(doc, source)
         for look in ("Auto", "Anime", "Illustration", "Realistic"):
             ui.combo_look.setCurrentText(look)
+            wait_for_render(ui, docker)
             doc.waitForDone()
             shadow = bridge.read_node_bgra(layers["shadow"], 128, 128)
             assert any(shadow[3::4]) and not shadow[3], look
@@ -56,15 +69,12 @@ def verify(depth):
         ui.compare.released.emit()
         doc.waitForDone()
         assert bytes(doc.pixelData(0, 0, 128, 128)) == after
-        assert ui._pipeline.cpu.is_native, "Native backend unavailable"
         assert bridge.read_node_bgra(source, 128, 128) == pixels
         ui._layers_map.clear()
         ui.deleteLater()
         del layers, source, ui
         print(depth, "Krita smoke test passed")
         if depth == "U8":
-            from portrait import capture
-            capture(app, docker, bridge)
             workflow(app, docker, bridge)
     finally:
         docker.get_active_document = original
@@ -95,7 +105,7 @@ def workflow(app, docker, bridge):
         ui = docker.KShaderDocker()
         ui.combo_flat.setCurrentIndex(ui.combo_flat.findText("Clothing"))
         ui._generate()
-        assert ui._ready, ui.lbl_backend.text()
+        wait_for_render(ui, docker)
         scene = ui._pipeline.scene
         assert scene.region_count == 2, scene.region_count
         assert scene.surface.field[0] < scene.surface.field[-4]
@@ -105,6 +115,7 @@ def workflow(app, docker, bridge):
         marks[-5] = 255
         bridge.write_node_bgra(correction, marks, 96, 96)
         ui._generate()
+        wait_for_render(ui, docker)
         assert ui._pipeline.scene.surface.field[-4] < 10
         assert not correction.visible()
         ui._brush("Touch-ups")
@@ -121,6 +132,7 @@ def workflow(app, docker, bridge):
         ui._sliders["main_light_strength"].setValue(120)
         ui._sliders["highlight_strength"].setValue(0)
         ui._commit()
+        wait_for_render(ui, docker)
         doc.waitForDone()
         assert ui._ready, ui.lbl_backend.text()
         assert bridge.read_node_bgra(line, 96, 96) == marks
@@ -154,7 +166,7 @@ def workflow(app, docker, bridge):
                 assert restored._params.point and restored._params.point_x == .2
                 assert restored.combo_flat.currentText().strip() == "Clothing"
                 restored._generate()
-                assert restored._ready, restored.lbl_backend.text()
+                wait_for_render(restored, docker)
                 assert len([n for n in opened.rootNode().childNodes()
                             if n.name() == bridge.LAYER_GROUP]) == 1
                 assert bridge.read_node_bgra(restored._pipeline.layers["Touch-ups"], 96, 96) == marks

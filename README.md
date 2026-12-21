@@ -2,13 +2,21 @@
 
 KShader is a Krita dock that adds lighting to flat artwork. Start with a single color layer or a group of flats. Drag the light and see the result on the canvas. The original artwork stays on its own layers.
 
-[Download KShader.zip](https://github.com/Tony-ArtZ/Kshader/releases/latest/download/KShader.zip) · [Release notes](https://github.com/Tony-ArtZ/Kshader/releases/tag/v2.0.0)
+[Download KShader.zip](https://github.com/Tony-ArtZ/Kshader/releases/latest/download/KShader.zip) · [Release notes](https://github.com/Tony-ArtZ/Kshader/releases/tag/v2.0.0) · [Latest builds](https://github.com/Tony-ArtZ/Kshader/actions/workflows/release.yml?query=branch%3Amain)
 
-![The same flat artwork shaded with Anime, Illustration and Realistic looks](public/KShader-looks.png)
+![Evie before shading and with the Anime, Illustration and Realistic looks under the same light](public/KShader-looks.png)
+
+Every example here uses two layers from `evie-chibi.kra`. **Color** supplies the flats and **Line-art** supplies the ink. The hidden background stays out of the calculation. To compare the three looks, start with **Window** and set **Volume** to **85%**. Watch how the shadow under the fringe changes from a crisp edge to a soft gradient.
+
+Open the larger renders of [Anime](public/example-1.png), [Illustration](public/example-2.png) or [Realistic](public/example-3.png).
 
 ## Install
 
-1. Download **KShader.zip** and leave it zipped. In Krita, choose **Tools → Scripts → Import Python Plugin from File…** and select the ZIP.
+Use a desktop build of Krita with Python plugins enabled. KShader uses the Python and Qt supplied by Krita. You don't need to install packages or a compiler.
+
+For the Python-only fix on `main`, open the latest successful [build](https://github.com/Tony-ArtZ/Kshader/actions/workflows/release.yml?query=branch%3Amain) while signed into GitHub. Download **KShader-plugins** under **Artifacts** and extract the outer archive once. Choose **KShader.zip** for faster rendering or **KShader-python.zip** to run entirely in Python.
+
+1. Leave the plugin ZIP intact. In Krita, choose **Tools → Scripts → Import Python Plugin from File…** and select it.
 2. Enable KShader in **Settings → Configure Krita → Python Plugin Manager** if prompted.
 3. Restart Krita and open **Settings → Dockers → KShader**.
 
@@ -16,9 +24,21 @@ KShader is a Krita dock that adds lighting to flat artwork. Start with a single 
 
 1. Choose a paint layer, vector layer or group in **Flats**. A group works well for parts that overlap, such as hair in front of a face. Keep the background separate for a clean silhouette. Choose a transparent line layer in **Ink** if you have one.
 2. Leave **Look** on **Auto** or choose **Anime** for two tones, **Illustration** for stepped shadows or **Realistic** for soft shading. Auto uses color variation and ink coverage to choose a starting point.
-3. Click **Shade artwork**. Drag the dot toward the light source. The center lights the drawing from the front, the edge gives side lighting, and the outer ring adds a rim. Arrow keys fine-tune the direction. Right-click the sphere to reset its position. Choose **Point** to place a light on the miniature of your flats. **Reach** changes how far it spreads.
+3. Click **Shade artwork**. Drag the dot toward the light source and watch the result on the canvas.
 4. Use **Strength** to fade the lighting and **Volume** to change roundness and shadow length. Click the color swatches to change the light, glint or shadow. Hold **Original** to compare.
 5. Click **Update shading** after changing the artwork, layer order or selection. **Refresh** reloads the list of layers. An active selection limits the generated lighting. Clear the selection and update again to shade the whole drawing.
+
+## Move the light
+
+With **Directional** selected, drag the dot from right to left. Watch the highlight travel across Evie's hair and the shadows change sides on her face. Each frame below is a fresh render using **Realistic** and the **Studio** colors.
+
+![Evie's shading follows the moving dot on the directional light sphere](public/Kshader-github.gif)
+
+The center of the sphere lights the drawing from the front. The edge gives side lighting and the outer ring adds a rim. Use the arrow keys for small adjustments or right-click to reset the direction.
+
+For a bright outline, try **Rim light**. To pick out just one ponytail, choose **Golden hour**, switch to **Point** and set **Reach** to **52%**. Drag the dot between the two ponytails on the thumbnail. The last two panels show the same light moved from left to right.
+
+![Rim lighting on Evie's silhouette, then a warm point light on her left and right ponytails](public/KShader-lights.png)
 
 ## Balance the lighting
 
@@ -26,13 +46,13 @@ Open **Layer strength** below Volume to adjust **Shadow**, **Main light** and **
 
 Each slider starts at **100%**. Use **0%** to turn that effect off or increase it up to **150%**. These controls change the generated pixels and leave Krita’s layer opacity settings alone.
 
-![KShader dock with Layer strength expanded](public/KShader-dock.png)
+![Evie lit from the right beside the dock with Shadow and Main light at 100% and Highlight at 40%](public/KShader-dock.png)
 
 ## Choose a starting light
 
 Try **Studio** for general work, **Window** for softer fill or **Noon** for overhead shadows. **Golden hour**, **Rose dusk** and **Moonlight** change the color of both the light and its surroundings. **Rim light** catches the upper left outline, and **Neon** lights the subject from below.
 
-![Eight lighting presets applied to one drawing](public/KShader-presets.png)
+![Evie in the Anime look with Studio, Window, Noon, Golden hour, Moonlight, Rose dusk, Rim light and Neon lighting](public/KShader-presets.png)
 
 The three swatches in each menu entry show shade, light and glint. Choosing a built-in preset keeps the current look, selects directional lighting and returns Strength, Volume and all three layer strengths to 100%. **Reset** restores Studio.
 
@@ -59,11 +79,18 @@ Each source has a **KShader Output** group. The Shadow, Main Light and Highlight
 - Lighting changes reuse the estimated surface. Changes to Protect or the selection also reuse it when the artwork, ink and depth inputs match. Changes to the image or look rebuild the surface.
 - Large renders run in the background. Reading source layers, writing results and refreshing the canvas still use Krita's main thread. Large groups and high-resolution documents can take time. Dragging uses a reduced preview, followed by a full render on release.
 - Native C code uses multiple CPU threads for lighting and preview resizing. OpenGL 3.3 can accelerate contact shading and reflected color on larger canvases. CPU rendering is available when OpenGL is unavailable.
-- The release ZIP includes native libraries for Linux, Windows and macOS. A local build includes the library for the current platform. Without a native library KShader tries a local compiler and can fall back to a slower Python implementation.
+- The accelerated build includes native libraries for Linux, Windows and macOS. If the library is missing or cannot load, KShader automatically renders in Python. The Python renderer is slower on large canvases and shading can differ slightly from the accelerated examples above.
 
 ## Build and test
 
-From the project root with Python 3.10+ and a C compiler available, run the following commands.
+From the project root, use Python 3.10+ to build **KShader-python.zip** and test the packaged renderer with only the standard library.
+
+```sh
+python3 package_plugin.py --python-only
+python3 -S tests/test_portable.py
+```
+
+For an accelerated **KShader.zip** built for your platform, use a C compiler. The offscreen dock tests also use PyQt.
 
 ```sh
 python3 native/build.py
@@ -72,10 +99,16 @@ python3 -m unittest discover -s tests
 python3 package_plugin.py
 ```
 
-The dock tests need PyQt. To exercise the plugin against Krita itself, run the following command in a Krita 5 environment with the project accessible to the runner. The test writes example images under `dist/`.
+To exercise the plugin inside Krita, run this in a Krita 5 environment with the project accessible to the runner.
 
 ```sh
 PYTHONPATH="$PWD/tests" kritarunner -s krita_smoke -f run
+```
+
+To reproduce the example sheets, supply a local copy of the artwork with top-level **Color** and **Line-art** layers. The script renders in a temporary document and writes PNGs under `dist/examples/`. Set `KSHADER_DEMO_FRAMES=1` to also export the 60 frames of the light loop.
+
+```sh
+KSHADER_EXAMPLE_KRA="/path/to/evie-chibi.kra" PYTHONPATH="$PWD/tests" kritarunner -s portrait -f run
 ```
 
 ## License

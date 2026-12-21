@@ -10,18 +10,21 @@ ROOT = Path(__file__).resolve().parent
 BINARIES = ("libkshader.so", "kshader.dll", "libkshader.dylib")
 RUNTIME_FILES = (
     "__init__.py", "docker.py", "qt_compat.py", "LICENSE.md", "README.md",
-    "engine/*.py", "widgets/*.py", "shaders/*.vert", "shaders/*.frag",
-    "native/*.py", "native/*.c", "native/*.h",
+    "engine/*.py", "widgets/*.py", "native/*.py",
 )
+NATIVE_FILES = ("shaders/*.vert", "shaders/*.frag", "native/*.c", "native/*.h")
 
 
-def create_release_zip(output_zip: str = "KShader.zip", *, prebuilt=False) -> Path:
-    """Use the native library for this platform or all three release binaries."""
-    if prebuilt:
+def create_release_zip(output_zip: str = "KShader.zip", *, prebuilt=False, python_only=False) -> Path:
+    """Build locally, bundle all platform libraries or ship only Python."""
+    if python_only:
+        files = []
+    elif prebuilt:
         files = [ROOT / "bin" / name for name in BINARIES]
     else:
         files = [build_native_library()]
-    for pattern in RUNTIME_FILES:
+    patterns = RUNTIME_FILES if python_only else RUNTIME_FILES + NATIVE_FILES
+    for pattern in patterns:
         files.extend(ROOT.glob(pattern))
     for path in files:
         if not path.is_file():
@@ -41,6 +44,11 @@ def create_release_zip(output_zip: str = "KShader.zip", *, prebuilt=False) -> Pa
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--prebuilt", action="store_true",
-                        help="Package the Linux, Windows and macOS libraries from bin/")
-    create_release_zip(prebuilt=parser.parse_args().prebuilt)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--prebuilt", action="store_true",
+                      help="Package the Linux, Windows and macOS libraries from bin/")
+    mode.add_argument("--python-only", action="store_true",
+                      help="Build KShader-python.zip without a compiler or native libraries")
+    args = parser.parse_args()
+    create_release_zip("KShader-python.zip" if args.python_only else "KShader.zip",
+                       prebuilt=args.prebuilt, python_only=args.python_only)

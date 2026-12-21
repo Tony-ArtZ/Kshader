@@ -4,10 +4,21 @@ The context, shaders and textures live entirely within a single worker job.
 
 import ctypes as ct
 from pathlib import Path
-from ..qt_compat import (
-    GLCoreProfile, GLFragmentShader, GLVertexShader, QOffscreenSurface,
-    QOpenGLContext, QOpenGLFramebufferObject, QOpenGLShaderProgram, QSurfaceFormat,
-)
+from ..qt_compat import PYQT_VERSION, QtGui
+
+QOffscreenSurface = QtGui.QOffscreenSurface
+QOpenGLContext = QtGui.QOpenGLContext
+QSurfaceFormat = QtGui.QSurfaceFormat
+if PYQT_VERSION == 6:
+    from PyQt6.QtOpenGL import QOpenGLFramebufferObject, QOpenGLShader, QOpenGLShaderProgram
+    GLVertexShader = QOpenGLShader.ShaderTypeBit.Vertex
+    GLFragmentShader = QOpenGLShader.ShaderTypeBit.Fragment
+    GLCoreProfile = QSurfaceFormat.OpenGLContextProfile.CoreProfile
+else:
+    from PyQt5.QtGui import QOpenGLFramebufferObject, QOpenGLShader, QOpenGLShaderProgram
+    GLVertexShader = QOpenGLShader.Vertex
+    GLFragmentShader = QOpenGLShader.Fragment
+    GLCoreProfile = QSurfaceFormat.CoreProfile
 
 
 class GLBackend:

@@ -2,35 +2,9 @@
 
 try:
     from PyQt6 import QtCore, QtGui, QtWidgets
-    from PyQt6.QtGui import (
-        QOffscreenSurface,
-        QOpenGLContext,
-        QSurfaceFormat,
-    )
-    from PyQt6.QtOpenGL import (
-        QOpenGLBuffer,
-        QOpenGLFramebufferObject,
-        QOpenGLFramebufferObjectFormat,
-        QOpenGLShader,
-        QOpenGLShaderProgram,
-        QOpenGLVertexArrayObject,
-    )
-
     PYQT_VERSION = 6
 except ImportError:
     from PyQt5 import QtCore, QtGui, QtWidgets
-    from PyQt5.QtGui import (
-        QOffscreenSurface,
-        QOpenGLBuffer,
-        QOpenGLContext,
-        QOpenGLFramebufferObject,
-        QOpenGLFramebufferObjectFormat,
-        QOpenGLShader,
-        QOpenGLShaderProgram,
-        QOpenGLVertexArrayObject,
-        QSurfaceFormat,
-    )
-
     PYQT_VERSION = 5
 
 
@@ -63,10 +37,6 @@ if PYQT_VERSION == 6:
     FrameHLine = QtWidgets.QFrame.Shape.HLine
     FrameSunken = QtWidgets.QFrame.Shadow.Sunken
     FrameNoFrame = QtWidgets.QFrame.Shape.NoFrame
-
-    GLVertexShader = QOpenGLShader.ShaderTypeBit.Vertex
-    GLFragmentShader = QOpenGLShader.ShaderTypeBit.Fragment
-    GLCoreProfile = QSurfaceFormat.OpenGLContextProfile.CoreProfile
 else:
     AlignLeft = QtCore.Qt.AlignLeft
     AlignRight = QtCore.Qt.AlignRight
@@ -96,10 +66,6 @@ else:
     FrameSunken = QtWidgets.QFrame.Sunken
     FrameNoFrame = QtWidgets.QFrame.NoFrame
 
-    GLVertexShader = QOpenGLShader.Vertex
-    GLFragmentShader = QOpenGLShader.Fragment
-    GLCoreProfile = QSurfaceFormat.CoreProfile
-
 
 def exec_dialog(dialog):
     """Cross-version modal dialog execution."""
@@ -111,15 +77,6 @@ __all__ = [
     "QtCore",
     "QtGui",
     "QtWidgets",
-    "QOffscreenSurface",
-    "QOpenGLContext",
-    "QSurfaceFormat",
-    "QOpenGLBuffer",
-    "QOpenGLFramebufferObject",
-    "QOpenGLFramebufferObjectFormat",
-    "QOpenGLShader",
-    "QOpenGLShaderProgram",
-    "QOpenGLVertexArrayObject",
     "AlignLeft",
     "AlignRight",
     "AlignCenter",
@@ -140,8 +97,5 @@ __all__ = [
     "FrameHLine",
     "FrameSunken",
     "FrameNoFrame",
-    "GLVertexShader",
-    "GLFragmentShader",
-    "GLCoreProfile",
     "exec_dialog",
 ]

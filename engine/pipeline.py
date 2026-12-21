@@ -7,11 +7,6 @@ from .direction import DEFAULT_U, DEFAULT_V, light_vector
 from . import lighting
 from .artwork import analyze
 from .cpu_backend import CPUBackend
-from .gl_backend import GLBackend
-from .krita_bridge import (
-    ensure_kshader_hierarchy, read_controls, read_node_bgra, selection_mask,
-    write_node_bgra, finish_brush,
-)
 
 
 @dataclass
@@ -84,7 +79,14 @@ class KShaderPipeline:
 
     def __init__(self):
         self.cpu = CPUBackend()
-        self.gl = GLBackend()
+        self.gl = None
+        if self.cpu.is_native:
+            # Qt's OpenGL bindings are optional in some Krita distributions.
+            try:
+                from .gl_backend import GLBackend
+                self.gl = GLBackend()
+            except (ImportError, AttributeError, OSError, RuntimeError):
+                pass
         self.invalidate_all()
 
     def invalidate_all(self):
@@ -97,6 +99,9 @@ class KShaderPipeline:
                 doc.width(), doc.height(), look)
 
     def snapshot(self, doc, ink, flat, params, proxy, refresh=False):
+        from .krita_bridge import (
+            ensure_kshader_hierarchy, read_controls, read_node_bgra, selection_mask,
+        )
         identity = self.identity(doc, ink, flat, params.look)
         w, h = doc.width(), doc.height()
         pixels = None
@@ -168,7 +173,7 @@ class KShaderPipeline:
         if gain:
             cpu.add_tones(flat, normals, mask, w, h, radius, gain)
         ambient = None
-        if w*h >= 524288:
+        if self.gl is not None and w*h >= 524288:
             ambient = self.gl.environment(flat, field, w, h, artwork.span)
         gpu = ambient is not None
         if not gpu:
@@ -223,6 +228,8 @@ class KShaderPipeline:
         return scene, passes, (perf_counter()-start)*1000
 
     def publish(self, doc, flat, result):
+        from .krita_bridge import finish_brush, write_node_bgra
+
         scene, passes, elapsed = result
         w, h = scene.surface.w, scene.surface.h
         if self.scene is None:
