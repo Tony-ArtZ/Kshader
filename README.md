@@ -12,13 +12,30 @@ Open the larger renders of [Anime](public/example-1.png), [Illustration](public/
 
 ## Install
 
-Use a desktop build of Krita with Python plugins enabled. KShader uses the Python and Qt supplied by Krita. You don't need to install packages or a compiler.
+Choose **one** of these methods in Krita on your computer.
 
-For the Python-only fix on `main`, open the latest successful [build](https://github.com/Tony-ArtZ/Kshader/actions/workflows/release.yml?query=branch%3Amain) while signed into GitHub. Download **KShader-plugins** under **Artifacts** and extract the outer archive once. Choose **KShader.zip** for faster rendering or **KShader-python.zip** to run entirely in Python.
+### Option 1 — Install from the web
 
-1. Leave the plugin ZIP intact. In Krita, choose **Tools → Scripts → Import Python Plugin from File…** and select it.
-2. Enable KShader in **Settings → Configure Krita → Python Plugin Manager** if prompted.
-3. Restart Krita and open **Settings → Dockers → KShader**.
+1. Go to **Tools → Scripts → Import Python Plugin from Web…**
+2. Paste this link and click **OK**.
+
+   ```text
+   https://github.com/Tony-ArtZ/Kshader/releases/download/v2.0.0/KShader.zip
+   ```
+
+3. Krita may look frozen for a moment while it downloads and installs KShader. Leave it open and wait for the confirmation.
+
+### Option 2 — Install from a file
+
+1. [Download KShader.zip](https://github.com/Tony-ArtZ/Kshader/releases/latest/download/KShader.zip). Keep it zipped.
+2. In Krita, go to **Tools → Scripts → Import Python Plugin from File…**
+3. Select **KShader.zip** and click **Open**.
+
+### Open KShader
+
+1. Click **Yes** when Krita asks to activate the plugin. If you missed the prompt, go to **Settings → Configure Krita → Python Plugin Manager** and check **KShader**.
+2. Restart Krita.
+3. Go to **Settings → Dockers → KShader** to open the panel.
 
 ## Shade a drawing
 
